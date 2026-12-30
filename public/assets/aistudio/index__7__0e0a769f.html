@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orbit — Calls and Screen Share</title>
+<style>
+/* =========================================================
+   1. BRAND TOKENS — replace with Orbit's real colors
+   ========================================================= */
+:root{
+  --accent:#8f90ff; --accent-strong:#6a6bf0; --accent-soft:rgba(143,144,255,.16);
+  --warm:#ffb38a;
+  --bg:#080a0f; --surface:#10131b; --surface-2:#181d28; --surface-3:#232a39;
+  --line:rgba(255,255,255,.11); --line-strong:rgba(255,255,255,.19);
+  --text:#f5f6fb; --muted:#a9b1c4;
+  --good:#43dc9d; --warn:#ffc15e; --bad:#ff6b76; --danger:#cf3548;
+  --radius:12px; --shadow:0 18px 50px rgba(0,0,0,.55);
+  --font:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --h-small:36px; --h-dock:54px; --dock-space:96px;
+}
+
+/* =========================================================
+   2. BASE
+   ========================================================= */
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font:14px/1.45 var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.muted{color:var(--muted)}
+.spacer{flex:1}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.dot.good{background:var(--good)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface-2);font-weight:600;white-space:nowrap;transition:background .15s,transform .15s var(--ease)}
+.btn:hover{background:var(--surface-3)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--accent-strong);border-color:transparent;color:#fff}
+.btn.primary:hover{background:#7a7bfa}
+.btn.danger{background:var(--danger);border-color:transparent;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.icon-btn{display:inline-grid;place-items:center;flex:none;width:var(--h-small);height:var(--h-small);border-radius:10px;color:var(--muted);transition:background .15s,color .15s}
+.icon-btn:hover{background:var(--surface-3);color:var(--text)}
+[aria-disabled="true"]{opacity:.38;cursor:not-allowed}
+input[type=text],select{width:100%;min-width:0;height:44px;padding:0 13px;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:750;font-size:16px;letter-spacing:-.015em}
+.brand svg{width:26px;height:26px}
+
+/* =========================================================
+   3. HOME SCREEN
+   ========================================================= */
+.home{height:100dvh;overflow:auto;display:flex;flex-direction:column;background:radial-gradient(60% 50% at 50% 0,rgba(143,144,255,.16),transparent 70%)}
+.home header{display:flex;align-items:center;padding:14px 18px}
+.home main{width:min(640px,100% - 32px);margin:auto;padding:8px 0 40px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+.home h1{font-size:clamp(26px,5vw,38px);line-height:1.15;letter-spacing:-.03em;text-wrap:balance}
+.home .field{width:100%;max-width:360px;text-align:left}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%}
+.big{display:flex;flex-direction:column;align-items:center;gap:10px;padding:22px 16px;border-radius:18px;border:1px solid var(--line-strong);background:var(--surface);transition:transform .2s var(--ease),border-color .2s}
+.big:hover:not(:disabled){transform:translateY(-3px);border-color:var(--accent)}
+.big:disabled{opacity:.45;cursor:not-allowed}
+.big i{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--accent-strong);color:#fff}
+.big.call i{background:#1f9d6b}
+.big i .icon{width:26px;height:26px}
+.big b{display:block;font-size:17px}
+.big small{display:block;color:var(--muted);margin-top:2px}
+.join{display:flex;gap:8px;width:100%;padding:10px;border-radius:16px;border:1px solid var(--line);background:var(--surface)}
+.join input{text-transform:uppercase;letter-spacing:.16em;font-weight:700}
+.join input::placeholder{text-transform:none;letter-spacing:0;font-weight:400}
+.alert{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,107,118,.5);background:rgba(255,107,118,.1);text-align:left}
+.orbit-art{width:148px;height:148px;color:var(--accent);overflow:visible;flex:none}
+.orbit-art .spin{transform-origin:100px 100px;animation:spin 26s linear infinite}
+.orbit-art .slow{animation-duration:44s;animation-direction:reverse}
+.orbit-art .core{animation:breathe 4.500s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.5}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{width:30px;height:30px;border-radius:50%;border:2px solid var(--line-strong);border-top-color:var(--accent);animation:spin .8s linear infinite}
+
+/* =========================================================
+   4. ROOM LAYOUT AND TOP BAR
+   ========================================================= */
+#app{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+.topbar{display:flex;align-items:center;gap:10px;height:60px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface);min-width:0}
+.divider{width:1px;height:22px;background:var(--line-strong);flex:none}
+.room{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chip{display:inline-flex;align-items:center;gap:7px;height:var(--h-small);padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+button.chip:hover{background:var(--surface-3)}
+.chip.code b{letter-spacing:.14em}
+.topbar .btn{min-height:var(--h-small);padding:0 14px}
+.workspace{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 72px;grid-template-rows:minmax(0,1fr);min-height:0}
+
+/* =========================================================
+   5. STAGE
+   ========================================================= */
+.stage{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;padding:0 12px var(--dock-space);background:radial-gradient(70% 55% at 50% 105%,rgba(143,144,255,.14),transparent 70%)}
+.stage-head{display:flex;align-items:center;gap:8px;height:52px;flex:none;min-width:0}
+.stage-head>.icon-btn{border:1px solid var(--line)}
+.presenter{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;font-weight:550}
+.presenter span{overflow:hidden;text-overflow:ellipsis}
+.res{font-size:11px;font-weight:650;padding:2px 7px;border-radius:6px;background:var(--surface-3);color:var(--muted);white-space:nowrap}
+.zoom{display:flex;align-items:center;height:var(--h-small);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.zoom .icon-btn{border-radius:0;width:34px}
+.zoom output{min-width:46px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.viewport{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:14px;border:1px solid var(--line);background:#05060a;touch-action:none}
+.viewport.has-content{border-color:rgba(143,144,255,.45);box-shadow:0 0 40px rgba(143,144,255,.11)}
+/* The frame is sized (not scaled) on zoom so the video is resampled from full resolution and stays sharp */
+.frame{position:absolute}
+.frame>video,.frame>canvas{position:absolute;inset:0;width:100%;height:100%}
+.frame>video{object-fit:contain;background:#000}
+.viewport.zoomed canvas{cursor:grab}
+.viewport[data-tool="pen"] canvas,.viewport[data-tool="arrow"] canvas,.viewport[data-tool="circle"] canvas{cursor:crosshair}
+.viewport[data-tool="eraser"] canvas{cursor:cell}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;overflow:auto;z-index:3}
+.overlay.veil{background:rgba(5,6,10,.88)}
+.state{max-width:440px;display:flex;flex-direction:column;align-items:center;gap:12px;margin:auto}
+.state h2{font-size:20px;letter-spacing:-.015em;text-wrap:balance}
+.state p{color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.big-code{font-size:34px;font-weight:800;letter-spacing:.2em;padding:8px 4px 8px 12px}
+.banners{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 24px)}
+.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;padding:7px 8px 7px 14px;border-radius:var(--radius);background:var(--surface-2);border:1px solid var(--line-strong);box-shadow:var(--shadow);font-size:13px}
+.banner .btn{min-height:30px;padding:0 11px;font-size:12.5px}
+.banner.flash{border-color:var(--accent);background:#222545}
+.tiles{position:absolute;right:24px;bottom:calc(var(--dock-space) + 12px);z-index:4;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - var(--dock-space) - 80px);overflow:auto}
+.tile{position:relative;width:176px;aspect-ratio:4/3;flex:none;border-radius:var(--radius);overflow:hidden;border:2px solid var(--line-strong);background:#000;box-shadow:var(--shadow)}
+.tile video{width:100%;height:100%;object-fit:cover}
+.tile.me video{transform:scaleX(-1)}
+.tile.speaking{border-color:var(--good)}
+.tile span{position:absolute;left:6px;bottom:6px;font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.7)}
+/* With nothing shared, a call shows cameras large in the middle of the stage */
+.tiles.center{inset:52px 12px var(--dock-space);flex-direction:row;flex-wrap:wrap;align-content:center;justify-content:center;max-height:none;gap:14px}
+.tiles.center .tile{width:min(360px,100%)}
+
+/* =========================================================
+   6. CONTROL DOCK, ANNOTATION BAR, POPOVER
+   ========================================================= */
+.controls{position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20;transition:opacity .25s}
+.group{display:flex;gap:4px;padding:6px;border-radius:18px;background:var(--surface-2);border:1px solid var(--line-strong);box-shadow:var(--shadow)}
+.ctl{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:60px;height:var(--h-dock);border-radius:12px;transition:background .15s,color .15s,transform .15s var(--ease)}
+.ctl small{font-size:10.5px;font-weight:600;line-height:1;white-space:nowrap;color:var(--muted)}
+.ctl .icon{width:20px;height:20px}
+.ctl:not([aria-disabled="true"]):hover{background:var(--surface-3);transform:translateY(-2px)}
+.ctl:not([aria-disabled="true"]):active{transform:scale(.95)}
+.ctl.on{background:var(--accent-soft);color:var(--accent)}
+.ctl.on small{color:var(--accent)}
+.ctl.off{background:rgba(255,107,118,.13);color:var(--bad)}
+.ctl.share{width:104px;background:var(--accent-strong);color:#fff}
+.ctl.share small{color:#fff}
+.ctl.share:not([aria-disabled="true"]):hover{background:#7a7bfa}
+.ctl.share.on{background:var(--danger)}
+.ctl.exit{background:var(--danger);color:#fff}
+.ctl.exit small{color:#fff}
+.count{position:absolute;top:3px;right:10px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--warm);color:#1a1210;font-size:10px;font-weight:750;line-height:16px;text-align:center}
+.mobile-only{display:none}
+#volumePop{position:absolute;z-index:30;left:50%;transform:translateX(-50%);bottom:var(--dock-space);width:250px;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--radius);box-shadow:var(--shadow)}
+.anno-bar{position:absolute;top:64px;left:24px;z-index:7;display:flex;flex-direction:column;gap:2px;padding:5px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line-strong);box-shadow:var(--shadow);max-height:calc(100% - 64px - var(--dock-space));overflow:auto}
+.anno-bar .icon-btn[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
+.anno-bar hr{border:0;border-top:1px solid var(--line);margin:3px 4px}
+.swatch{flex:none;width:var(--h-small);height:30px;display:grid;place-items:center;border-radius:10px}
+.swatch i{width:15px;height:15px;border-radius:50%;background:var(--c)}
+.swatch[aria-pressed="true"]{background:var(--surface-3)}
+
+/* =========================================================
+   7. SIDEBARS: rail, participants, chat
+   ========================================================= */
+.rail{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px 0;border-left:1px solid var(--line);background:linear-gradient(var(--surface-2),var(--surface) 160px);overflow:auto;min-height:0}
+.rail .add{width:44px;height:44px;flex:none;border-radius:50%;border:1px dashed var(--line-strong);display:grid;place-items:center;color:var(--accent)}
+.rail .add:hover{background:var(--accent-soft)}
+.avatar{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;flex:none;background:linear-gradient(145deg,hsl(var(--hue) 55% 34%),hsl(var(--hue) 50% 20%));color:hsl(var(--hue) 100% 90%);font-weight:750;font-size:13px;border:2px solid transparent}
+.avatar .dot{position:absolute;right:-1px;bottom:0;width:11px;height:11px;border:2px solid var(--surface);background:var(--good)}
+.avatar .dot.off{background:var(--bad)}
+.avatar.presenting{outline:2px solid var(--accent);outline-offset:2px}
+.avatar.speaking{border-color:var(--good);animation:pulse 1.300s ease-out infinite}
+@keyframes pulse{from{box-shadow:0 0 0 0 rgba(67,220,157,.6)}to{box-shadow:0 0 0 10px rgba(67,220,157,0)}}
+.panel{position:absolute;top:0;bottom:var(--dock-space);right:0;width:min(340px,100%);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong);border-bottom-left-radius:16px;box-shadow:var(--shadow);z-index:25;animation:slide .22s var(--ease)}
+@keyframes slide{from{opacity:0;transform:translateX(14px)}}
+.panel header{display:flex;align-items:center;gap:8px;padding:12px 10px 12px 16px;border-bottom:1px solid var(--line);background:radial-gradient(120% 140% at 0 0,var(--accent-soft),transparent 60%)}
+.panel header h2{font-size:15px;flex:1}
+.people{list-style:none;overflow:auto;flex:1;padding:10px;display:flex;flex-direction:column;gap:8px}
+.people li{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line)}
+.people .who{flex:1;min-width:0}
+.people b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.people small{color:var(--muted)}
+.people .icon{width:16px;height:16px;color:var(--muted)}
+.people .icon.off{color:var(--bad)}
+.invite{margin:10px;padding:14px;border-radius:14px;border:1px solid var(--line-strong);background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
+.messages{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain}
+.msg{display:flex;gap:8px;max-width:88%;align-self:flex-start}
+.msg .avatar{width:30px;height:30px;font-size:11px;margin-top:18px}
+.msg .meta{font-size:11.500px;color:var(--muted);display:flex;gap:6px;margin:0 2px 3px}
+.msg p{padding:8px 12px;border-radius:5px 14px 14px 14px;background:var(--surface-3);white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.own{align-self:flex-end}
+.msg.own .meta{justify-content:flex-end}
+.msg.own p{background:var(--accent-strong);color:#fff;border-radius:14px 5px 14px 14px}
+.empty{margin:auto;text-align:center;color:var(--muted);max-width:220px}
+#newPill{align-self:center;margin:-46px 0 8px;z-index:2}
+.compose{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
+.compose .btn{flex:none;width:44px;padding:0;min-height:44px}
+
+/* =========================================================
+   8. DIALOGS, TOASTS, TOOLTIP, END SCREEN
+   ========================================================= */
+dialog{margin:auto;width:min(460px,calc(100% - 24px));max-height:calc(100% - 24px);padding:22px;border-radius:18px;border:1px solid var(--line-strong);background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(4,5,8,.75)}
+dialog h2{font-size:18px;margin-bottom:8px}
+dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:6px;margin-top:12px;font-weight:550}
+.check{display:flex;gap:10px;align-items:flex-start;margin-top:12px}
+.check input{margin-top:3px;accent-color:var(--accent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.link{font-size:12px;overflow-wrap:anywhere;padding:8px 10px;border-radius:10px;background:var(--bg);color:var(--muted);margin-top:8px}
+.toasts{position:fixed;left:14px;bottom:var(--dock-space);z-index:50;display:flex;flex-direction:column;gap:8px;width:min(330px,calc(100% - 28px));pointer-events:none}
+.toast{display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:var(--radius);background:var(--surface-3);border:1px solid var(--line-strong);box-shadow:var(--shadow);font-size:13px;pointer-events:auto;animation:slide .2s var(--ease)}
+.toast span{flex:1}
+.toast button{color:var(--accent);font-weight:700}
+#tooltip{position:fixed;z-index:60;padding:5px 9px;border-radius:7px;background:#f1f2f7;color:#11141b;font-size:12px;font-weight:600;pointer-events:none;max-width:240px;text-align:center}
+.cover{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:20px;text-align:center;background:var(--bg)}
+
+/* =========================================================
+   9. FOCUS MODE
+   ========================================================= */
+.focus-only{display:none}
+.focus #app{grid-template-rows:minmax(0,1fr)}
+.focus .topbar,.focus .rail,.focus .stage-head,.focus .tiles,.focus .panel,.focus .hide-in-focus{display:none!important}
+.focus .workspace{grid-template-columns:minmax(0,1fr)}
+.focus .stage{padding:6px}
+.focus .focus-only{display:flex}
+.focus-tag{position:absolute;top:14px;left:16px;z-index:8;align-items:center;gap:8px;padding:6px 11px;border-radius:10px;background:rgba(8,10,15,.88);border:1px solid var(--line);font-size:12.500px;pointer-events:none}
+.focus-exit{position:absolute;top:12px;right:14px;z-index:8}
+.focus .banners{top:14px}
+.focus .anno-bar{top:56px;max-height:calc(100% - 130px)}
+.focus .controls{--h-dock:42px;bottom:12px}
+.focus .ctl{width:44px}
+.focus .ctl small{display:none}
+.focus .group{padding:4px;border-radius:14px}
+.focus.idle .controls:not(:focus-within):not(:hover){opacity:.18}
+
+/* =========================================================
+   10. RESPONSIVE
+   ========================================================= */
+@media (max-width:1100px){.net-label{display:none}}
+@media (min-width:721px) and (max-width:980px){
+  :root{--h-dock:44px;--dock-space:84px}
+  .controls{gap:6px}.group{padding:5px;gap:2px}
+  .ctl,.ctl.share{width:44px}.ctl small{display:none}
+}
+@media (max-width:720px){
+  :root{--h-dock:52px}
+  .choices{grid-template-columns:1fr}
+  .big{flex-direction:row;text-align:left;padding:14px}
+  .orbit-art{width:112px;height:112px}
+  .topbar{gap:8px;padding:0 10px}
+  .topbar .brand span,.topbar .divider,#netChip,#clockChip,.room{display:none}
+  .topbar .btn span{display:none}
+  .workspace{grid-template-rows:minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr)}
+  .stage{padding:0 6px 6px}
+  .stage-head{gap:6px}
+  .res,.zoom [data-action="zoom-fit"]{display:none}
+  .rail{grid-column:1;grid-row:2;flex-direction:row;border:0;border-top:1px solid var(--line);padding:8px 10px calc(80px + env(safe-area-inset-bottom))}
+  .rail .avatar,.rail .add{width:40px;height:40px}
+  .controls{position:fixed;bottom:calc(8px + env(safe-area-inset-bottom));width:calc(100% - 16px);gap:0;justify-content:space-between;padding:5px;border-radius:18px;background:var(--surface-2);border:1px solid var(--line-strong);box-shadow:var(--shadow)}
+  .group{display:contents}
+  .group.desktop-only,.desktop-only{display:none!important}
+  .ctl,.ctl.share{width:auto;flex:1;min-width:0}
+  .ctl.share{flex:1.35}
+  .count{right:calc(50% - 20px)}
+  .mobile-only{display:flex}
+  .panel{position:fixed;top:auto;bottom:0;left:0;width:100%;height:72dvh;border:0;border-top:1px solid var(--line-strong);border-radius:18px 18px 0 0;z-index:28}
+  .anno-bar{flex-direction:row;flex-wrap:wrap;justify-content:center;top:auto;bottom:14px;left:12px;right:12px;max-height:none}
+  .anno-bar hr{border-top:0;border-left:1px solid var(--line);margin:4px 3px}
+  .tiles{right:12px;top:58px;bottom:auto;max-height:45%}
+  .tiles .tile{width:96px}
+  .tiles.center{inset:52px 6px 6px;max-height:none}
+  .tiles.center .tile{width:calc(50% - 8px)}
+  input[type=text],select{font-size:16px}
+  .toasts{top:66px;bottom:auto}
+  .focus .workspace{grid-template-rows:minmax(0,1fr)}
+  .focus .stage{padding:4px 4px 72px}
+  .focus .ctl{width:auto}
+  .focus .anno-bar{top:auto;bottom:80px;max-height:none}
+  .focus .focus-tag{max-width:55%;overflow:hidden;white-space:nowrap}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+  <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.8-1M5.5 11a6.5 6.5 0 0 0 10.3 5.3M18.5 11c0 .7-.1 1.300-.3 1.900M12 17.500V21M4 4l16 16"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.500-4H4zM15.500 9a4 4 0 0 1 0 6M18 6.500a7.500 7.500 0 0 1 0 11"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6.500" width="12.500" height="11" rx="2.500"/><path d="M15.500 10.500 21 7.500v9l-5.500-3"/></symbol>
+  <symbol id="i-cam-off" viewBox="0 0 24 24"><path d="M8 6.500h5a2.500 2.500 0 0 1 2.500 2.500v5M15.500 10.500 21 7.500v9l-2.500-1.400M13.500 17.500h-8A2.500 2.500 0 0 1 3 15V9a2.500 2.500 0 0 1 1.500-2.300M4 4l16 16"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.500"/><path d="M12 13.500v-6M9.500 10 12 7.500l2.500 2.500M8.500 21h7"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l10.500-6.500z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-5 3.500V17a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4.500L16 4.500a2.100 2.100 0 0 1 3 3L8.500 18.500zM14 6.500l3.500 3.500"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.500" r="3.500"/><path d="M2.500 19.500c.600-3.500 3.200-5 6.500-5s5.900 1.500 6.500 5M16 5.500a3.200 3.200 0 0 1 0 6M18 14.800c2 .600 3.200 2.200 3.600 4.700"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2.500"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.500 6.500M4 20l6.500-6.500"/></symbol>
+  <symbol id="i-leave" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6.500a8 8 0 1 0 10 0"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M5 3.500 19 11l-6 2-3 6z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M10 5h9v9"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8 19 3.500 14.500a2 2 0 0 1 0-2.800l8-8a2 2 0 0 1 2.800 0l5.500 5.500a2 2 0 0 1 0 2.800l-7 7zM8 8l8 8M8 19h12"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.500-6.500zM11.500 13.500 20 4"/></symbol>
+  <symbol id="i-follow" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2.500"/><path d="M5.500 15.500A2 2 0 0 1 4 13.500v-8A1.500 1.500 0 0 1 5.500 4h8a2 2 0 0 1 2 1.500"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.500 4h3L11 8.500 8.800 10a12 12 0 0 0 5.200 5.200l1.500-2.200L20 14.500v3a2.500 2.500 0 0 1-2.700 2.500A15.500 15.500 0 0 1 4 6.700 2.500 2.500 0 0 1 6.500 4z"/></symbol>
+</svg>
+
+<!-- ========================= HOME ========================= -->
+<div class="home" id="home">
+  <header>
+    <div class="brand"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="var(--accent)"/><ellipse cx="12" cy="12" rx="11" ry="5.500" stroke="var(--accent)" stroke-width="1.500" transform="rotate(-28 12 12)"/></svg><span>Orbit</span></div>
+    <div class="spacer"></div>
+    <button class="btn" id="joinTop"><svg class="icon"><use href="#i-link"/></svg>Join server</button>
+  </header>
+  <main>
+    <svg class="orbit-art" viewBox="0 0 200 200" fill="none" aria-hidden="true">
+      <circle cx="100" cy="100" r="62" stroke="currentColor" opacity=".28"/>
+      <circle cx="100" cy="100" r="92" stroke="currentColor" opacity=".18" stroke-dasharray="2 7"/>
+      <circle class="core" cx="100" cy="100" r="42" fill="currentColor" opacity=".16"/>
+      <g stroke="currentColor" stroke-width="2.500" stroke-linejoin="round" stroke-linecap="round"><rect x="76" y="83" width="48" height="31" rx="6"/><path d="M90 123h20"/></g>
+      <g class="spin"><circle cx="162" cy="100" r="8" fill="var(--warm)"/><circle cx="38" cy="100" r="4" fill="currentColor"/></g>
+      <g class="spin slow"><circle cx="100" cy="8" r="6" fill="var(--good)"/><circle cx="165" cy="165" r="3" fill="currentColor"/></g>
+    </svg>
+    <h1 id="greeting">Bring your people into orbit.</h1>
+    <p class="muted" id="subline">Start a call or go live, then send one link. No account needed.</p>
+    <label class="field">Your name<input type="text" id="nameInput" maxlength="24" placeholder="e.g. Ayesha" autocomplete="nickname"></label>
+    <div class="alert" id="homeError" role="alert" hidden></div>
+    <div class="choices" id="hostChoices">
+      <button class="big call" id="callBtn"><i><svg class="icon"><use href="#i-phone"/></svg></i><span><b>Start call</b><small>Talk first, share when ready</small></span></button>
+      <button class="big" id="liveBtn"><i><svg class="icon"><use href="#i-share"/></svg></i><span><b>Go live</b><small id="liveHint">Share your screen right away</small></span></button>
+    </div>
+    <form class="join" id="joinForm">
+      <label class="sr-only" for="codeInput">Room code or link</label>
+      <input type="text" id="codeInput" placeholder="Enter room code or paste link" autocomplete="off" spellcheck="false">
+      <button class="btn primary" type="submit">Join</button>
+    </form>
+    <button class="btn" id="ownRoom" hidden>Start my own room instead</button>
+  </main>
+</div>
+
+<div class="cover" id="connecting" hidden><div class="state" role="status"><div class="spinner"></div><h2 id="connectingText">Connecting…</h2><button class="btn" id="cancelConnect">Cancel</button></div></div>
+
+<!-- ========================= ROOM ========================= -->
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="var(--accent)"/><ellipse cx="12" cy="12" rx="11" ry="5.500" stroke="var(--accent)" stroke-width="1.500" transform="rotate(-28 12 12)"/></svg><span>Orbit</span></div>
+    <div class="divider"></div>
+    <h1 class="room" id="roomName"></h1>
+    <button class="chip code" data-action="copy-code" data-tip="Copy room code">Code <b id="codeChip"></b><svg class="icon"><use href="#i-copy"/></svg></button>
+    <div class="spacer"></div>
+    <span class="chip" id="clockChip" data-tip="Time in this room"><i class="dot good"></i><time id="clock">00:00</time></span>
+    <span class="chip" id="netChip" tabindex="0"><i class="dot" id="netDot"></i><span class="net-label" id="netText">Waiting</span></span>
+    <button class="btn primary" data-action="invite" data-tip="Invite people"><svg class="icon"><use href="#i-link"/></svg><span>Invite</span></button>
+    <button class="chip" data-action="participants" data-tip="Participants"><svg class="icon"><use href="#i-users"/></svg><span id="peopleCount">1</span></button>
+    <button class="icon-btn" data-action="settings" data-tip="Session settings" aria-label="Session settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+  </header>
+
+  <div class="workspace">
+    <main class="stage">
+      <div class="stage-head">
+        <div class="presenter"><i class="dot" id="presenterDot"></i><span id="presenterText"></span></div>
+        <span class="res" id="resolution" hidden></span>
+        <div class="spacer"></div>
+        <button class="icon-btn" data-action="follow" id="followBtn"><svg class="icon"><use href="#i-follow"/></svg></button>
+        <div class="zoom" role="group" aria-label="Zoom">
+          <button class="icon-btn" data-action="zoom-out" data-tip="Zoom out ( − )" aria-label="Zoom out"><svg class="icon"><use href="#i-minus"/></svg></button>
+          <output id="zoomValue">100%</output>
+          <button class="icon-btn" data-action="zoom-in" data-tip="Zoom in ( + )" aria-label="Zoom in"><svg class="icon"><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" data-action="zoom-fit" data-tip="Fit ( 0 )" aria-label="Fit to view"><svg class="icon"><use href="#i-focus"/></svg></button>
+        </div>
+        <button class="icon-btn" data-action="fullscreen" data-tip="Full screen" aria-label="Full screen"><svg class="icon"><use href="#i-full"/></svg></button>
+      </div>
+
+      <div class="focus-only focus-tag"><i class="dot" id="focusDot"></i><span id="focusText"></span></div>
+      <button class="focus-only focus-exit btn" data-action="focus"><svg class="icon"><use href="#i-close"/></svg>Exit Focus</button>
+
+      <div class="banners" aria-live="polite">
+        <div class="banner" id="askBanner" hidden><span id="askText"></span><button class="btn primary" data-action="approve">Approve</button><button class="btn" data-action="reject">Reject</button></div>
+        <div class="banner" id="grantBanner" hidden><span>You can present now.</span><button class="btn primary" data-action="share">Share screen</button><button class="btn" data-action="release">Cancel</button></div>
+        <div class="banner" id="followBanner" hidden><i class="dot good"></i><span id="followText"></span><button class="btn" data-action="follow">Stop following</button></div>
+        <div class="banner" id="soundBanner" hidden><span>Your browser blocked audio.</span><button class="btn primary" data-action="enable-sound">Turn sound on</button></div>
+      </div>
+
+      <div class="viewport" id="viewport" data-tool="pointer">
+        <div class="frame" id="frame" hidden><video id="screenVideo" autoplay playsinline muted aria-label="Shared screen"></video><canvas id="annoCanvas" aria-label="Annotation layer"></canvas></div>
+        <div class="overlay" id="emptyState">
+          <div class="state">
+            <h2 id="emptyTitle"></h2>
+            <p id="emptyText"></p>
+            <div class="big-code" id="emptyCode"></div>
+            <div class="row">
+              <button class="btn" data-action="invite"><svg class="icon"><use href="#i-link"/></svg>Invite people</button>
+              <button class="btn primary" data-action="share" id="emptyShare"><svg class="icon"><use href="#i-share"/></svg><span>Share screen</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="overlay veil" id="pausedState" hidden><div class="state"><h2>Sharing paused</h2><p id="pausedText"></p><button class="btn primary" data-action="pause" id="resumeBtn">Resume sharing</button></div></div>
+      </div>
+
+      <div class="anno-bar" id="annoBar" role="toolbar" aria-label="Annotation tools" hidden>
+        <button class="icon-btn" data-tool="pointer" data-tip="Pointer ( 1 )" aria-label="Pointer" aria-pressed="true"><svg class="icon"><use href="#i-pointer"/></svg></button>
+        <button class="icon-btn" data-tool="pen" data-tip="Pen ( 2 )" aria-label="Pen" aria-pressed="false"><svg class="icon"><use href="#i-pen"/></svg></button>
+        <button class="icon-btn" data-tool="arrow" data-tip="Arrow ( 3 )" aria-label="Arrow" aria-pressed="false"><svg class="icon"><use href="#i-arrow"/></svg></button>
+        <button class="icon-btn" data-tool="circle" data-tip="Circle ( 4 )" aria-label="Circle highlight" aria-pressed="false"><svg class="icon"><use href="#i-circle"/></svg></button>
+        <button class="icon-btn" data-tool="eraser" data-tip="Eraser ( 5 )" aria-label="Eraser" aria-pressed="false"><svg class="icon"><use href="#i-eraser"/></svg></button>
+        <hr>
+        <button class="swatch" data-color="#ff6b76" style="--c:#ff6b76" aria-label="Red" aria-pressed="true"><i></i></button>
+        <button class="swatch" data-color="#ffc15e" style="--c:#ffc15e" aria-label="Amber" aria-pressed="false"><i></i></button>
+        <button class="swatch" data-color="#8f90ff" style="--c:#8f90ff" aria-label="Violet" aria-pressed="false"><i></i></button>
+        <hr>
+        <button class="icon-btn" data-action="anno-visibility" id="annoVisBtn" data-tip="Hide annotations" aria-label="Hide annotations" aria-pressed="false"><svg class="icon"><use href="#i-eye"/></svg></button>
+        <button class="icon-btn" data-action="anno-clear" data-tip="Clear annotations" aria-label="Clear annotations"><svg class="icon"><use href="#i-trash"/></svg></button>
+        <button class="icon-btn" data-action="annotate" data-tip="Close tools" aria-label="Close annotation tools"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
+
+      <div class="tiles" id="tiles"></div>
+
+      <nav class="controls" id="controls" aria-label="Call controls">
+        <div class="group">
+          <button class="ctl" data-action="mic" id="micBtn"><svg class="icon"><use href="#i-mic-off"/></svg><small>Unmute</small></button>
+          <button class="ctl desktop-only" data-action="volume" id="volumeBtn" data-tip="Speaker volume" aria-label="Speaker volume" aria-expanded="false"><svg class="icon"><use href="#i-volume"/></svg><small>Speaker</small></button>
+          <button class="ctl hide-in-focus" data-action="camera" id="camBtn"><svg class="icon"><use href="#i-cam-off"/></svg><small>Camera</small></button>
+        </div>
+        <div class="group">
+          <button class="ctl share" data-action="share" id="shareBtn"><svg class="icon"><use href="#i-share"/></svg><small>Share</small></button>
+          <button class="ctl" data-action="pause" id="pauseBtn"><svg class="icon"><use href="#i-pause"/></svg><small>Pause</small></button>
+        </div>
+        <div class="group">
+          <button class="ctl hide-in-focus" data-action="chat" id="chatBtn" data-tip="Chat ( C )" aria-label="Chat" aria-expanded="false"><svg class="icon"><use href="#i-chat"/></svg><small>Chat</small><span class="count" id="unread" hidden></span></button>
+          <button class="ctl desktop-only" data-action="annotate" id="annoBtn" data-tip="Draw ( A )" aria-label="Annotation tools" aria-expanded="false"><svg class="icon"><use href="#i-pen"/></svg><small>Draw</small></button>
+          <button class="ctl desktop-only hide-in-focus" data-action="participants" id="peopleBtn" data-tip="Participants ( P )" aria-label="Participants" aria-expanded="false"><svg class="icon"><use href="#i-users"/></svg><small>People</small></button>
+          <button class="ctl desktop-only" data-action="focus" id="focusBtn" data-tip="Focus Mode ( F )" aria-label="Focus Mode" aria-pressed="false"><svg class="icon"><use href="#i-focus"/></svg><small>Focus</small></button>
+          <button class="ctl mobile-only" data-action="more" aria-label="More controls"><svg class="icon"><use href="#i-more"/></svg><small>More</small></button>
+        </div>
+        <div class="group desktop-only hide-in-focus">
+          <button class="ctl exit" data-action="exit" id="exitBtn"><svg class="icon"><use href="#i-leave"/></svg><small>Leave</small></button>
+        </div>
+      </nav>
+
+      <div id="volumePop" hidden>
+        <label for="volume">Speaker volume <b id="volumeValue">100%</b></label>
+        <input type="range" id="volume" min="0" max="100" value="100">
+      </div>
+    </main>
+
+    <aside class="rail" id="rail" aria-label="People in the room"></aside>
+
+    <aside class="panel" id="peoplePanel" aria-label="Participants" hidden>
+      <header><h2>In this room</h2><button class="icon-btn" data-action="participants" aria-label="Close participants"><svg class="icon"><use href="#i-close"/></svg></button></header>
+      <ul class="people" id="peopleList"></ul>
+      <div class="invite"><b>Invite more people</b><span class="muted">Anyone with the code or link can join.</span><button class="btn primary" data-action="invite"><svg class="icon"><use href="#i-link"/></svg>Share invite</button></div>
+    </aside>
+
+    <aside class="panel" id="chatPanel" aria-label="Chat" hidden>
+      <header><h2>Chat</h2><button class="icon-btn" data-action="chat" aria-label="Close chat"><svg class="icon"><use href="#i-close"/></svg></button></header>
+      <div class="messages" id="messages" role="log" aria-live="polite"></div>
+      <button class="btn primary" id="newPill" data-action="jump-latest" hidden>New messages ↓</button>
+      <form class="compose" id="chatForm">
+        <label class="sr-only" for="chatInput">Message</label>
+        <input type="text" id="chatInput" placeholder="Write a message" maxlength="1000" autocomplete="off">
+        <button class="btn primary" type="submit" aria-label="Send message"><svg class="icon"><use href="#i-send"/></svg></button>
+      </form>
+    </aside>
+  </div>
+</div>
+<div id="audios" hidden></div>
+
+<!-- ========================= DIALOGS ========================= -->
+<dialog id="inviteDialog" aria-labelledby="inviteTitle">
+  <h2 id="inviteTitle">Invite people</h2>
+  <p class="muted">Send the link, or tell them the code.</p>
+  <div class="big-code" id="inviteCode" style="text-align:center"></div>
+  <div class="link" id="inviteLink"></div>
+  <p class="alert" id="inviteWarn" style="margin-top:10px" hidden>This page is running from your own computer, so the link only works here. Upload index.html to an HTTPS host, then invite people.</p>
+  <div class="grid2">
+    <button class="btn primary" data-action="copy-link"><svg class="icon"><use href="#i-copy"/></svg>Copy link</button>
+    <button class="btn" data-action="copy-code">Copy code</button>
+    <button class="btn" data-action="whatsapp">WhatsApp</button>
+    <button class="btn" data-action="native-share">More apps</button>
+  </div>
+  <div class="actions"><button class="btn" data-close>Done</button></div>
+</dialog>
+
+<dialog id="settingsDialog" aria-labelledby="settingsTitle">
+  <h2 id="settingsTitle">Session settings</h2>
+  <label class="field">Room name<input type="text" id="roomInput" maxlength="40"></label>
+  <label class="field">Screen share quality<select id="quality"><option value="detail">Sharp text (best for documents and code)</option><option value="motion">Smooth motion (best for video)</option></select></label>
+  <label class="check" id="lockRow"><input type="checkbox" id="optLock"><span>Lock room<br><small class="muted">Nobody new can join.</small></span></label>
+  <label class="check"><input type="checkbox" id="optSound" checked><span>Sound for new messages and joins</span></label>
+  <label class="check"><input type="checkbox" id="optKeys" checked><span>Single-key shortcuts<br><small class="muted">M mic · V camera · S share · C chat · A draw · P people · F focus · 1–5 tools · + − 0 zoom</small></span></label>
+  <div class="actions"><button class="btn primary" data-close>Done</button></div>
+</dialog>
+
+<dialog id="moreDialog" aria-labelledby="moreTitle">
+  <h2 id="moreTitle">More</h2>
+  <div class="grid2">
+    <button class="btn" data-action="focus">Focus Mode</button>
+    <button class="btn" data-action="annotate">Draw</button>
+    <button class="btn" data-action="participants">People</button>
+    <button class="btn" data-action="settings">Settings</button>
+    <button class="btn" data-action="invite">Invite</button>
+    <button class="btn danger" data-action="exit" id="exitMobile">Leave</button>
+  </div>
+  <label class="field">Speaker volume<input type="range" id="volumeMobile" min="0" max="100" value="100"></label>
+  <div class="actions"><button class="btn" data-close>Close</button></div>
+</dialog>
+
+<dialog id="confirmDialog" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle"></h2>
+  <p class="muted" id="confirmText"></p>
+  <div class="actions"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" id="confirmOk"></button></div>
+</dialog>
+
+<div class="cover" id="endedScreen" hidden><div class="state"><h2 id="endedTitle"></h2><p id="endedText"></p><button class="btn primary" id="homeBtn">Back to home</button></div></div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div id="tooltip" role="tooltip" hidden></div>
+
+<!-- PeerJS: small WebRTC library. Its free public server introduces browsers to each other. -->
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+<script>
+'use strict';
+/* =========================================================
+   A. SERVER SETTINGS AND HELPERS
+   To use your own signaling (and TURN) server, set options here:
+   { host:'peer.example.com', secure:true, port:443,
+     config:{ iceServers:[{ urls:'turn:…', username:'…', credential:'…' }] } }
+   ========================================================= */
+const PEER_OPTIONS = window.ORBIT_PEER_OPTIONS || {};
+const PREFIX = 'orbit-room-';
+const MAX_PEOPLE = 6;                 // each person sends media to every other person
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const clamp = (n, min, max) => Math.min(max, Math.max(min, Number(n) || 0));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const isPhone = () => matchMedia('(max-width:720px)').matches;
+const cleanName = s => String(s || '').trim().slice(0, 24) || 'Guest';
+const newCode = () => [...crypto.getRandomValues(new Uint32Array(6))].map(n => CODE_CHARS[n % CODE_CHARS.length]).join('');
+const readCode = text => {
+  const raw = String(text).trim();
+  const fromLink = raw.match(/[?&]room=([A-Za-z0-9]{6})/);
+  const code = (fromLink ? fromLink[1] : raw.replace(/[\s-]/g, '')).toUpperCase();
+  return /^[A-Z0-9]{6}$/.test(code) ? code : '';
+};
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage blocked */ } }
+};
+
+/* =========================================================
+   B. STATE
+   ========================================================= */
+const freshState = () => ({
+  people: [], presenter: null, live: false, paused: false, room: '',
+  focus: false, following: false, asker: null, granted: false, waiting: false,
+  shapes: [], messages: 0, unread: 0, speaking: new Set(), tool: 'pointer'
+});
+let S = freshState();
+const Net = { peer: null, id: '', code: '', isHost: false, host: null, guests: new Map(), active: false, attempt: 0, startedAt: 0 };
+const prefs = { color: '#ff6b76', annoVisible: true, volume: 1 };
+const person = id => S.people.find(p => p.id === id);
+const me = () => person(Net.id);
+const iPresent = () => S.presenter === Net.id;
+
+/* =========================================================
+   C. FEEDBACK: toasts, sound, tooltips, dialogs
+   ========================================================= */
+function toast(text, { action, onAction, tone = '' } = {}) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<i class="dot ${tone}"></i><span></span>`;
+  $('span', el).textContent = text;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action;
+    b.onclick = () => { onAction(); el.remove(); };
+    el.append(b);
+  }
+  $('#toasts').append(el);
+  while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
+  setTimeout(() => el.remove(), action ? 7000 : 3800);
+}
+
+let audioCtx;
+function getAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  audioCtx = audioCtx || new Ctx();
+  audioCtx.resume();
+  return audioCtx;
+}
+function chime() {
+  const ctx = getAudio();
+  if (!ctx || !prefs.volume || !$('#optSound').checked) return;
+  const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime;
+  osc.frequency.setValueAtTime(660, t);
+  osc.frequency.setValueAtTime(880, t + 0.09);
+  gain.gain.setValueAtTime(prefs.volume * 0.14, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t); osc.stop(t + 0.3);
+}
+
+const tooltip = $('#tooltip');
+function showTip(el) {
+  if (!el?.dataset.tip || isPhone()) return hideTip();
+  tooltip.textContent = el.dataset.tip;
+  tooltip.hidden = false;
+  const r = el.getBoundingClientRect(), t = tooltip.getBoundingClientRect();
+  tooltip.style.left = clamp(r.left + r.width / 2 - t.width / 2, 6, innerWidth - t.width - 6) + 'px';
+  tooltip.style.top = (r.top > t.height + 14 ? r.top - t.height - 8 : r.bottom + 8) + 'px';
+}
+const hideTip = () => { tooltip.hidden = true; };
+const closeDialogs = () => $$('dialog[open]').forEach(d => d.close());
+function openDialog(id) { closeDialogs(); hideTip(); $(id).showModal(); }
+let confirmAction = null;
+function ask(title, text, okLabel, onOk) {
+  $('#confirmTitle').textContent = title;
+  $('#confirmText').textContent = text;
+  $('#confirmOk').textContent = okLabel;
+  confirmAction = onOk;
+  openDialog('#confirmDialog');
+}
+async function copy(text, label) {
+  try { await navigator.clipboard.writeText(text); toast(`${label} copied.`, { tone:'good' }); }
+  catch { toast(`Couldn’t copy. ${label}: ${text}`, { tone:'warn' }); }
+}
+
+/* =========================================================
+   D. ROOM CONNECTION (host = room server, guests connect to it)
+   The host's browser keeps the roster and relays messages.
+   Voice, camera and screen travel directly between browsers.
+   ========================================================= */
+// Send an action to the room. The host handles its own actions directly.
+function send(msg) {
+  if (Net.isHost) Host.handle(Net.id, msg);
+  else if (Net.host?.open) Net.host.send(msg);
+}
+
+function makePeer(id) {
+  const peer = id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS);
+  peer.on('call', call => Media.answer(call));
+  peer.on('disconnected', () => setTimeout(() => { if (Net.peer === peer && !peer.destroyed) peer.reconnect(); }, 2000));
+  return peer;
+}
+
+function connectionError(err) {
+  return {
+    'peer-unavailable': 'No live room has that code. Check it, or ask the host to start the room.',
+    'network': 'Can’t reach the connection server. Check your internet.',
+    'server-error': 'The connection server is unavailable. Try again shortly.',
+    'socket-error': 'The connection server is unavailable. Try again shortly.',
+    'browser-incompatible': 'This browser doesn’t support calls. Try Chrome, Edge, Firefox or Safari.'
+  }[err.type] || `Couldn’t connect (${err.type || err.message}).`;
+}
+
+function homeError(text) {
+  $('#homeError').textContent = text;
+  $('#homeError').hidden = !text;
+}
+function setConnecting(text) {
+  $('#connectingText').textContent = text || '';
+  $('#connecting').hidden = !text;
+}
+
+// Shared start-up for hosting and joining
+function prepare(text) {
+  if (typeof Peer === 'undefined') { homeError('The calling library didn’t load. Check your internet and reload.'); return false; }
+  if (!window.isSecureContext) { homeError('Calls need HTTPS or localhost.'); return false; }
+  store.set('orbit-name', $('#nameInput').value.trim());
+  homeError('');
+  setConnecting(text);
+  getAudio();                       // unlock sound while we still have the click
+  return true;
+}
+
+function failToHome(text) {
+  Room.teardown();
+  homeError(text);
+}
+
+const Host = {
+  locked: false,
+  chat: [],
+  view: { zoom:1, cx:0.5, cy:0.5 },
+
+  // screen: a capture the user just chose with "Go live" (or null)
+  start(screen, tries = 0) {
+    const attempt = tries ? Net.attempt : ++Net.attempt, code = newCode();
+    const peer = Net.peer = makePeer(PREFIX + code);
+    peer.on('open', id => {
+      if (attempt !== Net.attempt || Net.active) return;
+      Object.assign(Net, { id, code, isHost: true });
+      this.chat = [];
+      this.locked = false;
+      const name = cleanName($('#nameInput').value);
+      S.room = `${name}’s room`;
+      S.people = [{ id, name, hue: 238, mic:false, cam:false, host:true }];
+      Room.enter();
+      if (screen) Share.use(screen); else Media.toggleMic();
+      openDialog('#inviteDialog');
+    });
+    peer.on('connection', conn => this.accept(conn));
+    peer.on('error', err => {
+      if (Net.active || attempt !== Net.attempt) return;
+      if (err.type === 'unavailable-id' && tries < 3) { peer.destroy(); return this.start(screen, tries + 1); }
+      screen?.getTracks().forEach(t => t.stop());
+      failToHome(connectionError(err));
+    });
+    this.pending = screen;
+  },
+
+  accept(conn) {
+    conn.on('data', msg => {
+      if (!msg || typeof msg !== 'object') return;
+      const id = conn.peer;
+      if (msg.t === 'hello') {
+        if (Net.guests.has(id)) return;
+        const refuse = this.locked ? 'This room is locked by the host.' : S.people.length >= MAX_PEOPLE ? `This room is full (${MAX_PEOPLE} people).` : '';
+        if (refuse) return conn.send({ t:'refused', reason: refuse });
+        Net.guests.set(id, { conn, seen: Date.now() });
+        const hue = [18, 165, 320, 45, 200][(S.people.length - 1) % 5];
+        const people = [...S.people, { id, name: cleanName(msg.name), hue, mic:false, cam:false, host:false }];
+        conn.send({ t:'welcome', you: id, chat: this.chat, shapes: S.shapes, view: this.view, ...this.snapshot(people) });
+        this.publish(people);
+        return;
+      }
+      const guest = Net.guests.get(id);
+      if (!guest) return;
+      guest.seen = Date.now();
+      this.handle(id, msg);
+    });
+    conn.on('close', () => this.remove(conn.peer));
+  },
+
+  snapshot(people = S.people, patch = {}) {
+    return { people, presenter: S.presenter, live: S.live, paused: S.paused, room: S.room, ...patch };
+  },
+  // Sends the roster to everyone, then applies it here
+  publish(people = S.people, patch = {}) {
+    const msg = { t:'roster', ...this.snapshot(people, patch) };
+    this.broadcast(msg);
+    Room.apply(msg);
+  },
+  broadcast(msg, except) {
+    Net.guests.forEach((g, id) => { if (id !== except && g.conn.open) g.conn.send(msg); });
+  },
+  to(id, msg) {
+    if (id === Net.id) Room.apply(msg); else Net.guests.get(id)?.conn.send(msg);
+  },
+  remove(id) {
+    const guest = Net.guests.get(id);
+    if (!guest) return;
+    Net.guests.delete(id);
+    guest.conn.close();
+    const patch = S.presenter === id ? { presenter:null, live:false, paused:false } : {};
+    this.publish(S.people.filter(p => p.id !== id), patch);
+  },
+
+  // The only place where room rules are decided. "from" comes from the connection, so it can't be faked.
+  handle(from, msg) {
+    const presenting = S.presenter === from;
+    switch (msg.t) {
+      case 'chat': {
+        const text = String(msg.text || '').trim().slice(0, 1000);
+        if (!text) return;
+        const who = person(from);
+        const chat = { t:'chat', from, name: who.name, hue: who.hue, text, time: Date.now() };
+        this.chat = [...this.chat, chat].slice(-100);
+        this.broadcast(chat); Room.apply(chat);
+        break;
+      }
+      case 'media':
+        this.publish(S.people.map(p => p.id === from ? { ...p, mic: !!msg.mic, cam: !!msg.cam } : p));
+        break;
+      case 'share':
+        if (S.presenter && !presenting) return this.to(from, { t:'answer', ok:false });
+        if (msg.on) this.publish(S.people, { presenter: from, live: true, paused: !!msg.paused });
+        else if (presenting) this.publish(S.people, { presenter: null, live: false, paused: false });
+        break;
+      case 'ask':
+        if (S.presenter && !presenting) this.to(S.presenter, { t:'ask', from });
+        break;
+      case 'answer':
+        if (!presenting || !person(msg.to)) return;
+        if (msg.ok) this.publish(S.people, { presenter: msg.to, live: false, paused: false });
+        this.to(msg.to, { t:'answer', ok: !!msg.ok });
+        break;
+      case 'view': {
+        if (!presenting) return;
+        this.view = { zoom: clamp(msg.v?.zoom, 1, 4), cx: clamp(msg.v?.cx, 0, 1), cy: clamp(msg.v?.cy, 0, 1) };
+        const out = { t:'view', v: this.view };
+        this.broadcast(out, from); if (from !== Net.id) Room.apply(out);
+        break;
+      }
+      case 'anno': {
+        if (!S.live) return;
+        this.broadcast(msg, from); if (from !== Net.id) Room.apply(msg);
+        break;
+      }
+      case 'bye': this.remove(from); break;
+    }
+  }
+};
+
+const Guest = {
+  join(code) {
+    const attempt = ++Net.attempt;
+    const name = cleanName($('#nameInput').value);
+    const peer = Net.peer = makePeer();
+    const current = () => attempt === Net.attempt;
+    this.timer = setTimeout(() => { if (current() && !Net.active) failToHome('The room didn’t answer. One of the networks may be blocking direct connections.'); }, 20000);
+    peer.on('open', id => {
+      if (!current() || Net.host) return;
+      Object.assign(Net, { id, code, isHost: false });
+      const conn = Net.host = peer.connect(PREFIX + code, { reliable: true });
+      conn.on('open', () => conn.send({ t:'hello', name }));
+      conn.on('data', msg => {
+        if (!current() || !msg || typeof msg !== 'object') return;
+        this.seen = Date.now();
+        if (msg.t === 'refused') return failToHome(msg.reason);
+        if (msg.t === 'end') return Room.finish('The host ended the session', 'The room is closed for everyone.');
+        if (msg.t === 'welcome') {
+          clearTimeout(this.timer);
+          Room.enter();
+          Room.apply(msg);
+          msg.chat.forEach(m => Chat.add(m, true));
+          S.shapes = msg.shapes.filter(Annotate.valid);
+          Viewport.presenterView = msg.view;
+          Annotate.draw();
+          return;
+        }
+        if (Net.active) Room.apply(msg);
+      });
+      conn.on('close', () => { if (current() && Net.active) Room.finish('Connection to the room was lost', 'The host left, or your network dropped.'); });
+    });
+    peer.on('error', err => { if (current() && !Net.active) failToHome(connectionError(err)); });
+  }
+};
+
+// Heartbeat: notices closed tabs and dead networks faster than WebRTC does
+setInterval(() => {
+  if (!Net.active) return;
+  if (Net.isHost) {
+    Host.broadcast({ t:'ping' });
+    Net.guests.forEach((g, id) => { if (Date.now() - g.seen > 20000) Host.remove(id); });
+  } else {
+    send({ t:'ping' });
+    if (Date.now() - Guest.seen > 20000) Room.finish('Connection to the room was lost', 'The host left, or your network dropped.');
+  }
+}, 4000);
+
+/* =========================================================
+   E. MEDIA: microphone, camera and the calls that carry media
+   Each sender makes a one-way call per listener, per kind:
+   "av" (mic + camera) and "screen".
+   ========================================================= */
+const Media = {
+  mic: null, cam: null, av: null, busy: {}, epoch: 0,
+  out: new Map(),       // "kind:peerId" -> { call, stream }
+  remote: new Map(),    // "kind:peerId" -> incoming MediaStream
+  waiting: [],          // calls that arrived before the roster did
+  meters: new Map(),
+
+  async acquire(label, constraints) {
+    if (!navigator.mediaDevices?.getUserMedia) return toast('Microphone and camera aren’t available in this browser.', { tone:'bad' }), null;
+    const epoch = this.epoch;
+    this.busy[label] = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (epoch !== this.epoch) { stream.getTracks().forEach(t => t.stop()); return null; }
+      return stream.getTracks()[0];
+    } catch (err) {
+      toast(err.name === 'NotAllowedError' ? `${label} permission was blocked. Allow it in your browser’s site settings.`
+          : err.name === 'NotFoundError' ? `No ${label.toLowerCase()} was found.` : `${label} couldn’t start (${err.name}).`, { tone:'bad' });
+      return null;
+    } finally { this.busy[label] = false; }
+  },
+
+  async toggleMic() {
+    if (this.busy.Microphone) return;
+    if (!this.mic) {
+      this.mic = await this.acquire('Microphone', { audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true } });
+      if (!this.mic) return;
+      this.mic.onended = () => { this.mic = null; this.changed(); };
+      this.listen(Net.id, new MediaStream([this.mic]));
+    } else this.mic.enabled = !this.mic.enabled;
+    this.changed(this.mic.readyState === 'live' && !this.av?.getTracks().includes(this.mic));
+  },
+
+  async toggleCam() {
+    if (this.busy.Camera) return;
+    if (this.cam) { this.cam.stop(); this.cam = null; }
+    else {
+      this.cam = await this.acquire('Camera', { video: { width:{ ideal:1280 }, height:{ ideal:720 } } });
+      if (!this.cam) return;
+      this.cam.onended = () => { this.cam = null; this.changed(true); };
+    }
+    this.changed(true);
+  },
+
+  // rebuild=true when tracks were added or removed, so calls must be remade
+  changed(rebuild) {
+    if (rebuild) {
+      const tracks = [this.mic, this.cam].filter(Boolean);
+      this.av = tracks.length ? new MediaStream(tracks) : null;
+    }
+    send({ t:'media', mic: !!this.mic?.enabled, cam: !!this.cam });
+    this.reconcile();
+  },
+
+  // Makes outgoing calls match what should currently be sent, and to whom
+  reconcile() {
+    if (!Net.active) return;
+    const wanted = new Map();
+    const others = S.people.filter(p => p.id !== Net.id);
+    others.forEach(p => {
+      if (this.av) wanted.set('av:' + p.id, { id: p.id, kind:'av', stream: this.av });
+      if (Share.stream && iPresent()) wanted.set('screen:' + p.id, { id: p.id, kind:'screen', stream: Share.stream });
+    });
+    this.out.forEach((entry, key) => {
+      if (wanted.get(key)?.stream !== entry.stream) { entry.call.close(); this.out.delete(key); }
+    });
+    wanted.forEach(({ id, kind, stream }, key) => {
+      if (this.out.has(key)) return;
+      const call = Net.peer.call(id, stream, { metadata: { kind } });
+      if (!call) return;
+      this.out.set(key, { call, stream });
+      if (kind === 'screen') Share.tune(call);
+    });
+  },
+
+  answer(call) {
+    if (!Net.active || !person(call.peer)) {
+      this.waiting.push(call);
+      return;
+    }
+    const kind = call.metadata?.kind === 'screen' ? 'screen' : 'av';
+    call.on('stream', stream => {
+      if (!person(call.peer)) return;
+      this.remote.set(`${kind}:${call.peer}`, stream);
+      if (kind === 'av') this.play(call.peer, stream);
+      Room.render();
+    });
+    call.answer();
+  },
+
+  play(id, stream) {
+    let audio = $(`#audios [data-id="${CSS.escape(id)}"]`);
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.dataset.id = id;
+      audio.autoplay = true;
+      $('#audios').append(audio);
+    }
+    audio.srcObject = stream;
+    audio.volume = prefs.volume;
+    if (stream.getAudioTracks().length) {
+      audio.play().catch(err => { if (err.name === 'NotAllowedError') $('#soundBanner').hidden = false; });
+      this.listen(id, stream);
+    }
+  },
+
+  // Speaking indicator, from the real audio level
+  listen(id, stream) {
+    const ctx = getAudio();
+    if (!ctx) return;
+    this.unlisten(id);
+    const source = ctx.createMediaStreamSource(stream), analyser = ctx.createAnalyser();
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    let quiet = 9;
+    this.meters.set(id, setInterval(() => {
+      analyser.getByteTimeDomainData(data);
+      const level = Math.sqrt(data.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / data.length);
+      quiet = level > 0.04 && person(id)?.mic ? 0 : quiet + 1;
+      setSpeaking(id, quiet < 4);
+    }, 150));
+  },
+  unlisten(id) { clearInterval(this.meters.get(id)); this.meters.delete(id); },
+
+  forget(id) {
+    ['av:', 'screen:'].forEach(k => this.remote.delete(k + id));
+    $(`#audios [data-id="${CSS.escape(id)}"]`)?.remove();
+    this.unlisten(id);
+    S.speaking.delete(id);
+  },
+
+  stopAll() {
+    this.epoch++;
+    [this.mic, this.cam].forEach(t => t?.stop());
+    this.mic = this.cam = this.av = null;
+    this.out.clear();
+    this.remote.clear();
+    this.waiting = [];
+    this.meters.forEach(clearInterval);
+    this.meters.clear();
+    $('#audios').innerHTML = '';
+  }
+};
+
+function setSpeaking(id, on) {
+  if (S.speaking.has(id) === on) return;
+  on ? S.speaking.add(id) : S.speaking.delete(id);
+  $$(`[data-person="${CSS.escape(id)}"]`).forEach(el => el.classList.toggle('speaking', on));
+}
+function setVolume(percent) {
+  prefs.volume = percent / 100;
+  $$('#audios audio').forEach(a => { a.volume = prefs.volume; });
+  video.volume = prefs.volume;
+  $('#volume').value = $('#volumeMobile').value = percent;
+  $('#volumeValue').textContent = percent + '%';
+}
+function toggleVolume(open = $('#volumePop').hidden) {
+  $('#volumePop').hidden = !open;
+  $('#volumeBtn').setAttribute('aria-expanded', open);
+}
+
+/* =========================================================
+   F. SCREEN SHARING
+   ========================================================= */
+const video = $('#screenVideo');
+const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
+const Share = {
+  stream: null,
+
+  // Must be called directly from a click. Returns null if cancelled or blocked.
+  async capture(onError) {
+    try {
+      return await navigator.mediaDevices.getDisplayMedia({
+        video: { width:{ ideal:2560, max:3840 }, height:{ ideal:1440, max:2160 }, frameRate:{ ideal:30, max:30 } },
+        audio: true
+      });
+    } catch (err) {
+      const messages = {
+        NotAllowedError: /system/i.test(err.message)
+          ? 'Your operating system blocked screen capture. Allow your browser in the system privacy settings.'
+          : 'Sharing was cancelled or permission was denied. Nothing was captured.',
+        NotFoundError: 'No screen or window is available to capture.',
+        NotReadableError: 'The system couldn’t read that source. Close other capture apps and try again.'
+      };
+      onError(messages[err.name] || `Screen sharing failed (${err.name}).`);
+      return null;
+    }
+  },
+
+  async start() {
+    if (!canShare()) return toast('This device can’t capture its screen. You can still watch, talk and chat.', { tone:'warn' });
+    if (S.presenter && !iPresent()) {
+      if (S.waiting) return;
+      S.waiting = true;
+      send({ t:'ask' });
+      toast(`Asked ${person(S.presenter).name} to hand over.`);
+      return Room.render();
+    }
+    const attempt = Net.attempt;
+    const stream = await this.capture(text => toast(text, { tone:'bad' }));
+    if (!stream) return;
+    // The room closed or someone else started presenting while the picker was open
+    if (!Net.active || attempt !== Net.attempt || (S.presenter && !iPresent())) return stream.getTracks().forEach(t => t.stop());
+    this.use(stream);
+  },
+
+  use(stream) {
+    this.release();
+    this.stream = stream;
+    const track = stream.getVideoTracks()[0];
+    track.contentHint = $('#quality').value;
+    track.addEventListener('ended', () => { if (this.stream === stream) { this.stop(); toast('Screen sharing stopped.', { tone:'warn' }); } });
+    S.granted = false;
+    S.shapes = [];
+    Viewport.reset();
+    send({ t:'share', on:true, paused:false });
+    Media.reconcile();
+    Room.render();
+  },
+
+  // Ask WebRTC to keep resolution (sharp text) and allow a high bitrate
+  tune(call) {
+    const pc = call.peerConnection;
+    const apply = () => {
+      const sender = pc?.getSenders().find(s => s.track?.kind === 'video');
+      if (!sender) return;
+      const params = sender.getParameters(), detail = $('#quality').value === 'detail';
+      if (!params.encodings?.length) return;
+      params.encodings[0].maxBitrate = detail ? 8_000_000 : 5_000_000;
+      params.degradationPreference = detail ? 'maintain-resolution' : 'maintain-framerate';
+      sender.setParameters(params).catch(() => {});
+    };
+    pc?.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'connected') apply(); });
+    apply();
+  },
+  retune() {
+    const track = this.stream?.getVideoTracks()[0];
+    if (track) track.contentHint = $('#quality').value;
+    Media.out.forEach((entry, key) => { if (key.startsWith('screen:')) this.tune(entry.call); });
+  },
+
+  togglePause() {
+    if (!this.stream) return;
+    const paused = !S.paused;
+    this.stream.getTracks().forEach(t => { t.enabled = !paused; });
+    send({ t:'share', on:true, paused });
+  },
+
+  release() {
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.stream = null;
+  },
+  stop() {
+    this.release();
+    send({ t:'share', on:false });
+    Media.reconcile();
+    Room.render();
+  }
+};
+
+/* =========================================================
+   G. VIEWPORT: fit, zoom, pan, follow
+   View = { zoom, cx, cy } in 0..1 units, so it syncs across screen sizes.
+   ========================================================= */
+const viewportEl = $('#viewport'), frame = $('#frame');
+const Viewport = {
+  view: { zoom:1, cx:0.5, cy:0.5 },
+  presenterView: { zoom:1, cx:0.5, cy:0.5 },
+
+  layout() {
+    const W = viewportEl.clientWidth, H = viewportEl.clientHeight;
+    const a = video.videoWidth ? video.videoWidth / video.videoHeight : 16 / 9;
+    const fit = Math.min(W, H * a), v = this.view;
+    v.zoom = clamp(v.zoom, 1, 4);
+    const half = 0.5 / v.zoom;
+    v.cx = clamp(v.cx, half, 1 - half);
+    v.cy = clamp(v.cy, half, 1 - half);
+    const w = fit * v.zoom, h = w / a;
+    Object.assign(frame.style, { width: w + 'px', height: h + 'px', left: W / 2 - v.cx * w + 'px', top: H / 2 - v.cy * h + 'px' });
+    viewportEl.classList.toggle('zoomed', v.zoom > 1);
+    $('#zoomValue').textContent = Math.round(v.zoom * 100) + '%';
+    Annotate.resize();
+  },
+  change(patch) {
+    if (!S.live) return;
+    if (S.following) { S.following = false; toast('Stopped following because you moved the view.'); Room.render(); }
+    Object.assign(this.view, patch);
+    this.layout();
+    if (iPresent()) {
+      this.presenterView = { ...this.view };
+      clearTimeout(this.sendTimer);
+      this.sendTimer = setTimeout(() => send({ t:'view', v: this.presenterView }), 120);
+    }
+  },
+  zoomBy(factor) { this.change({ zoom: this.view.zoom * factor }); },
+  reset() {
+    this.view = { zoom:1, cx:0.5, cy:0.5 };
+    this.presenterView = { ...this.view };
+    S.following = false;
+    this.layout();
+  },
+  toggleFollow() {
+    if (!S.live || iPresent()) return;
+    S.following = !S.following;
+    if (S.following) { this.view = { ...this.presenterView }; this.layout(); }
+    Room.render();
+  },
+  presenterMoved(view) {
+    this.presenterView = { ...view };
+    if (!S.following) return;
+    this.view = { ...view };
+    this.layout();
+    const banner = $('#followBanner');
+    banner.classList.add('flash');
+    $('#followText').textContent = 'Presenter changed their view';
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => { banner.classList.remove('flash'); Room.render(); }, 1600);
+  }
+};
+new ResizeObserver(() => Viewport.layout()).observe(viewportEl);
+video.addEventListener('loadedmetadata', () => { Viewport.layout(); Room.render(); });
+video.addEventListener('resize', () => { Viewport.layout(); Room.render(); });
+
+/* =========================================================
+   H. ANNOTATIONS (an overlay that syncs; never part of the capture)
+   ========================================================= */
+const canvas = $('#annoCanvas'), ctx = canvas.getContext('2d');
+const Annotate = {
+  draft: null, pan: null, erasing: false,
+
+  // Reject anything malformed that arrives from the network
+  valid: s => s && typeof s.id === 'string' && ['pen', 'arrow', 'circle'].includes(s.type) && /^#[0-9a-f]{6}$/i.test(s.color)
+    && Array.isArray(s.points) && s.points.length > 0 && s.points.length < 4000 && s.points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)),
+
+  receive({ op, shape, id }) {
+    if (op === 'add' && this.valid(shape)) S.shapes.push(shape);
+    if (op === 'remove') S.shapes = S.shapes.filter(s => s.id !== id);
+    if (op === 'clear') S.shapes = [];
+    this.draw();
+  },
+  publish(data) {
+    send({ t:'anno', ...data });
+  },
+  resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.min(4096, Math.round(parseFloat(frame.style.width) * dpr) || 0);
+    const h = Math.min(4096, Math.round(parseFloat(frame.style.height) * dpr) || 0);
+    if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; }
+    this.draw();
+  },
+  draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!prefs.annoVisible) return;
+    const W = canvas.width, H = canvas.height;
+    const unit = W / (Viewport.view.zoom || 1);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    [...S.shapes, this.draft].filter(Boolean).forEach(s => {
+      const pts = s.points.map(p => [p[0] * W, p[1] * H]);
+      const [a, b] = [pts[0], pts[pts.length - 1]];
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = Math.max(2, unit * 0.0035);
+      ctx.beginPath();
+      if (s.type === 'pen') {
+        pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p));
+        if (pts.length === 1) ctx.lineTo(...a);
+      } else if (s.type === 'arrow') {
+        const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), head = unit * 0.018;
+        ctx.moveTo(...a); ctx.lineTo(...b);
+        [-0.5, 0.5].forEach(d => { ctx.moveTo(...b); ctx.lineTo(b[0] - head * Math.cos(angle + d), b[1] - head * Math.sin(angle + d)); });
+      } else {
+        ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, Math.PI * 2);
+        ctx.save(); ctx.globalAlpha = 0.15; ctx.fillStyle = s.color; ctx.fill(); ctx.restore();
+      }
+      ctx.stroke();
+    });
+  },
+  point(e) {
+    const r = canvas.getBoundingClientRect();
+    return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
+  },
+  erase(p) {
+    const r = canvas.getBoundingClientRect();
+    const near = (a, b) => {
+      const ax = (a[0] - p[0]) * r.width, ay = (a[1] - p[1]) * r.height;
+      const dx = (b[0] - a[0]) * r.width, dy = (b[1] - a[1]) * r.height;
+      const t = clamp(-(ax * dx + ay * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      return Math.hypot(ax + t * dx, ay + t * dy) < 12;
+    };
+    S.shapes.filter(s => {
+      let pts = s.points;
+      if (s.type === 'circle') {
+        const [a, b] = [pts[0], pts[pts.length - 1]];
+        pts = Array.from({ length:33 }, (_, i) => [
+          (a[0] + b[0]) / 2 + Math.cos(i / 32 * Math.PI * 2) * (b[0] - a[0]) / 2,
+          (a[1] + b[1]) / 2 + Math.sin(i / 32 * Math.PI * 2) * (b[1] - a[1]) / 2 ]);
+      }
+      return pts.some((q, i) => near(q, pts[i + 1] || q));
+    }).forEach(s => {
+      S.shapes = S.shapes.filter(x => x !== s);
+      this.publish({ op:'remove', id: s.id });
+    });
+    this.draw();
+  },
+  down(e) {
+    if (!S.live || e.button > 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    const p = this.point(e);
+    if (S.tool === 'pointer') { this.pan = { x: e.clientX, y: e.clientY, cx: Viewport.view.cx, cy: Viewport.view.cy }; return; }
+    if (!prefs.annoVisible) this.setVisible(true);
+    if (S.tool === 'eraser') { this.erasing = true; return this.erase(p); }
+    this.draft = { id: crypto.randomUUID(), type: S.tool, color: prefs.color, points: [p] };
+    this.draw();
+  },
+  move(e) {
+    if (this.pan && Viewport.view.zoom > 1) {
+      const dx = e.clientX - this.pan.x, dy = e.clientY - this.pan.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) Viewport.change({ cx: this.pan.cx - dx / frame.offsetWidth, cy: this.pan.cy - dy / frame.offsetHeight });
+    }
+    if (this.erasing) this.erase(this.point(e));
+    if (this.draft) {
+      const p = this.point(e);
+      if (this.draft.type === 'pen') { if (this.draft.points.length < 3999) this.draft.points.push(p); }
+      else this.draft.points[1] = p;
+      this.draw();
+    }
+  },
+  up() {
+    const d = this.draft;
+    if (d && (d.type === 'pen' || d.points.length > 1)) { S.shapes.push(d); this.publish({ op:'add', shape: d }); }
+    this.draft = this.pan = null;
+    this.erasing = false;
+    this.draw();
+  },
+  setTool(tool) {
+    S.tool = tool;
+    viewportEl.dataset.tool = tool;
+    $$('[data-tool]', $('#annoBar')).forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
+  },
+  toggleBar(show = $('#annoBar').hidden) {
+    $('#annoBar').hidden = !show;
+    if (!show) this.setTool('pointer');
+    else if (!S.live) toast('Drawing works once someone is sharing a screen.');
+    $('#annoBtn').classList.toggle('on', show);
+    $('#annoBtn').setAttribute('aria-expanded', show);
+  },
+  setVisible(visible) {
+    prefs.annoVisible = visible;
+    const btn = $('#annoVisBtn'), label = visible ? 'Hide annotations' : 'Show annotations';
+    btn.setAttribute('aria-pressed', !visible);
+    btn.setAttribute('aria-label', label);
+    btn.dataset.tip = label;
+    this.draw();
+  },
+  clear() {
+    if (!S.shapes.length) return toast('There are no drawings to clear.');
+    const removed = S.shapes;
+    S.shapes = [];
+    this.draw();
+    this.publish({ op:'clear' });
+    toast('Drawings cleared for everyone.', { action:'Undo', onAction: () => {
+      removed.forEach(shape => { S.shapes.push(shape); this.publish({ op:'add', shape }); });
+      this.draw();
+    } });
+  }
+};
+canvas.addEventListener('pointerdown', e => Annotate.down(e));
+canvas.addEventListener('pointermove', e => Annotate.move(e));
+canvas.addEventListener('pointerup', () => Annotate.up());
+canvas.addEventListener('pointercancel', () => Annotate.up());
+viewportEl.addEventListener('wheel', e => {
+  if (!S.live || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  Viewport.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+}, { passive:false });
+
+/* =========================================================
+   I. CHAT AND SIDE PANELS
+   ========================================================= */
+const messagesEl = $('#messages');
+const atBottom = () => messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 60;
+const initials = name => name.split(/\s+/).map(w => [...w][0]).join('').slice(0, 2).toUpperCase();
+const Chat = {
+  add(msg, history = false) {
+    const own = msg.from === Net.id, stick = own || history || atBottom(), open = !$('#chatPanel').hidden;
+    S.messages++;
+    $('.empty', messagesEl)?.remove();
+    const el = document.createElement('div');
+    el.className = 'msg' + (own ? ' own' : '');
+    const time = new Date(msg.time).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
+    el.innerHTML = `${own ? '' : `<span class="avatar" style="--hue:${clamp(msg.hue, 0, 360)}">${esc(initials(String(msg.name)))}</span>`}<div><div class="meta"><b>${own ? 'You' : esc(msg.name)}</b><time>${time}</time></div><p></p></div>`;
+    $('p', el).textContent = msg.text;
+    messagesEl.append(el);
+    if (stick) this.jump(); else $('#newPill').hidden = false;
+    if (!own && !history) {
+      if (!open) { S.unread++; toast(`${msg.name}: ${String(msg.text).slice(0, 60)}`); Room.render(); }
+      chime();
+    }
+  },
+  jump() { messagesEl.scrollTop = messagesEl.scrollHeight; $('#newPill').hidden = true; },
+  reset() {
+    messagesEl.innerHTML = '<div class="empty">No messages yet.<br>Say hello. Press Enter to send.</div>';
+    $('#newPill').hidden = true;
+  }
+};
+messagesEl.addEventListener('scroll', () => { if (atBottom()) $('#newPill').hidden = true; });
+$('#chatForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const input = $('#chatInput'), text = input.value.trim();
+  if (text) send({ t:'chat', text });
+  input.value = '';
+  input.focus();
+});
+
+function togglePanel(id) {
+  const panel = $(id), open = panel.hidden;
+  $$('.panel').forEach(p => { p.hidden = true; });
+  if (open && S.focus) Focus.set(false);
+  panel.hidden = !open;
+  if (open && id === '#chatPanel') { S.unread = 0; Chat.jump(); $('#chatInput').focus(); }
+  else if (open) $('button', panel).focus();
+  $('#chatBtn').setAttribute('aria-expanded', !$('#chatPanel').hidden);
+  $('#peopleBtn').setAttribute('aria-expanded', !$('#peoplePanel').hidden);
+  Room.render();
+}
+
+/* =========================================================
+   J. FOCUS MODE AND FULL SCREEN
+   ========================================================= */
+let idleTimer;
+const Focus = {
+  set(on) {
+    if (S.focus === on) return;
+    S.focus = on;
+    document.body.classList.toggle('focus', on);
+    toggleVolume(false);
+    hideTip();
+    this.wake();
+    Room.render();
+    (on ? $('.focus-exit') : $(isPhone() ? '[data-action="more"]' : '#focusBtn')).focus({ preventScroll:true });
+  },
+  wake() {
+    document.body.classList.remove('idle');
+    clearTimeout(idleTimer);
+    if (S.focus) idleTimer = setTimeout(() => document.body.classList.add('idle'), 3000);
+  }
+};
+['pointermove', 'pointerdown', 'keydown'].forEach(type => document.addEventListener(type, () => Focus.wake()));
+
+let focusBeforeFullscreen = false;
+function toggleFullscreen() {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  focusBeforeFullscreen = S.focus;
+  const root = document.documentElement;
+  const fallback = () => { Focus.set(true); toast('Full screen isn’t available here, so Focus Mode is on.'); };
+  if (!root.requestFullscreen) return fallback();
+  root.requestFullscreen().then(() => Focus.set(true)).catch(fallback);
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) Focus.set(focusBeforeFullscreen); });
+
+/* =========================================================
+   K. ROOM: enter, apply updates, draw the interface, leave
+   ========================================================= */
+const inviteLink = () => `${location.origin === 'null' ? 'file://' : location.origin}${location.pathname}?room=${Net.code}`;
+
+const Room = {
+  enter() {
+    Net.active = true;
+    Net.startedAt = Date.now();
+    Guest.seen = Date.now();
+    setConnecting('');
+    $('#home').hidden = true;
+    $('#app').hidden = false;
+    Chat.reset();
+    $('#codeChip').textContent = $('#inviteCode').textContent = $('#emptyCode').textContent = Net.code;
+    $('#inviteLink').textContent = inviteLink();
+    $('#inviteWarn').hidden = !(location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+    $('#exitBtn small').textContent = $('#exitMobile').textContent = Net.isHost ? 'End' : 'Leave';
+    const label = Net.isHost ? 'End session for everyone' : 'Leave session';
+    $('#exitBtn').dataset.tip = label;
+    $('#exitBtn').setAttribute('aria-label', label);
+    $('#lockRow').hidden = !Net.isHost;
+    $('#roomInput').disabled = !Net.isHost;
+    this.render();
+    Viewport.layout();
+  },
+
+  // Every change from the network (or from the host itself) lands here
+  apply(msg) {
+    switch (msg.t) {
+      case 'welcome':
+      case 'roster': {
+        const before = S.people, wasPresenter = S.presenter, wasLive = S.live;
+        Object.assign(S, { people: msg.people, presenter: msg.presenter, live: msg.live, paused: msg.paused, room: msg.room });
+        if (msg.t === 'roster' && before.length) {
+          S.people.filter(p => !before.some(o => o.id === p.id)).forEach(p => { toast(`${p.name} joined.`, { tone:'good' }); chime(); });
+          before.filter(o => !person(o.id)).forEach(o => { toast(`${o.name} left.`, { tone:'warn' }); Media.forget(o.id); if (S.asker === o.id) S.asker = null; });
+        }
+        if (wasPresenter !== S.presenter || wasLive !== S.live) {
+          S.shapes = [];
+          Viewport.reset();
+          if (wasPresenter && wasPresenter !== S.presenter) Media.remote.delete('screen:' + wasPresenter);
+          if (!S.live && wasPresenter) Media.remote.delete('screen:' + wasPresenter);
+          S.waiting = false;
+          if (!iPresent()) { S.granted = false; S.asker = null; Share.release(); }
+        }
+        Media.reconcile();
+        Media.waiting.splice(0).forEach(call => Media.answer(call));
+        break;
+      }
+      case 'chat': return Chat.add(msg);
+      case 'view': return Viewport.presenterMoved(msg.v);
+      case 'anno': return Annotate.receive(msg);
+      case 'ask': S.asker = msg.from; chime(); break;
+      case 'answer':
+        S.waiting = false;
+        if (msg.ok) { S.granted = true; chime(); }
+        else toast('The presenter is keeping the screen for now.', { tone:'warn' });
+        break;
+      default: return;
+    }
+    this.render();
+  },
+
+  render() {
+    if (!Net.active) return;
+    const mine = iPresent(), presenter = person(S.presenter), my = me() || {};
+
+    // Which screen stream belongs on the stage
+    const stream = !S.live ? null : mine ? Share.stream : Media.remote.get('screen:' + S.presenter) || null;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+      video.muted = true;
+      if (stream) {
+        video.muted = mine;                        // never echo your own tab audio
+        video.volume = prefs.volume;
+        video.play().catch(() => { video.muted = true; video.play().catch(() => {}); $('#soundBanner').hidden = false; });
+      }
+    }
+    frame.hidden = !stream;
+    viewportEl.classList.toggle('has-content', !!stream);
+    if (stream) Viewport.layout();
+
+    // Stage messages
+    const camsOn = S.people.some(p => p.cam);
+    $('#emptyState').hidden = !!stream || (camsOn && !S.live);
+    const alone = S.people.length === 1;
+    $('#emptyTitle').textContent = S.live ? `Connecting to ${presenter.name}’s screen…` : alone ? 'Your room is open' : 'Everyone’s here. Who’s sharing?';
+    $('#emptyText').textContent = S.live ? 'This takes a few seconds.' : alone ? 'Send the code to the people you want.' : 'Talk, chat, or share a screen.';
+    $('#emptyCode').hidden = !alone;
+    $('#emptyShare').hidden = !canShare() || (!!S.presenter && !mine);
+    $('#pausedState').hidden = !(S.live && S.paused);
+    $('#pausedText').textContent = mine ? 'Others see a paused screen.' : `${presenter?.name} paused their screen.`;
+    $('#resumeBtn').hidden = !mine;
+    const res = $('#resolution');
+    res.hidden = !(stream && video.videoWidth);
+    res.textContent = `${video.videoWidth} × ${video.videoHeight}`;
+    const text = !presenter ? 'No one is sharing' : mine ? (S.live ? 'You are sharing' : 'You can share now') : S.live ? `${presenter.name} is sharing` : `${presenter.name} is getting ready`;
+    $('#presenterText').textContent = $('#focusText').textContent = S.live && S.paused ? text + ' · paused' : text;
+    $('#presenterDot').className = $('#focusDot').className = 'dot ' + (S.live ? (S.paused ? 'warn' : 'good') : '');
+
+    // Top bar
+    $('#roomName').textContent = S.room;
+    $('#peopleCount').textContent = S.people.length;
+
+    // Controls
+    setControl('#micBtn', my.mic ? 'mic' : 'mic-off', my.mic ? 'Mute' : 'Unmute', { tip: (my.mic ? 'Mute' : 'Unmute') + ' ( M )', off: !my.mic });
+    setControl('#camBtn', my.cam ? 'cam' : 'cam-off', 'Camera', { tip: (my.cam ? 'Turn camera off' : 'Turn camera on') + ' ( V )', off: !my.cam });
+    const sharing = mine && !!Share.stream;
+    const shareText = sharing ? 'Stop' : S.presenter && !mine ? (S.waiting ? 'Waiting' : 'Ask to share') : 'Share screen';
+    setControl('#shareBtn', sharing ? 'stop' : 'share', shareText, { tip: (sharing ? 'Stop sharing' : shareText) + ' ( S )', on: sharing, disabled: S.waiting || !canShare() });
+    setControl('#pauseBtn', S.paused && sharing ? 'play' : 'pause', S.paused && sharing ? 'Resume' : 'Pause', { tip: sharing ? (S.paused ? 'Resume sharing' : 'Pause sharing') : 'Pause works while you share', on: S.paused && sharing, disabled: !sharing });
+    const canFollow = S.live && !mine;
+    const follow = $('#followBtn');
+    follow.dataset.tip = canFollow ? (S.following ? 'Stop following' : 'Follow presenter’s view') : mine ? 'Others can follow your view' : 'Follow works while someone shares';
+    follow.setAttribute('aria-label', follow.dataset.tip);
+    follow.setAttribute('aria-disabled', !canFollow);
+    follow.setAttribute('aria-pressed', S.following);
+    follow.style.color = S.following ? 'var(--accent)' : '';
+    $('#focusBtn').setAttribute('aria-pressed', S.focus);
+    $('#chatBtn').classList.toggle('on', !$('#chatPanel').hidden);
+    $('#peopleBtn').classList.toggle('on', !$('#peoplePanel').hidden);
+    $('#unread').hidden = !S.unread;
+    $('#unread').textContent = S.unread > 9 ? '9+' : S.unread;
+
+    // Banners
+    $('#askBanner').hidden = !(S.asker && mine);
+    if (S.asker && person(S.asker)) $('#askText').textContent = `${person(S.asker).name} wants to share their screen`;
+    $('#grantBanner').hidden = !(S.granted && mine && !Share.stream);
+    $('#followBanner').hidden = !(S.following && canFollow);
+    if (!$('#followBanner').classList.contains('flash') && presenter) $('#followText').textContent = `Following ${presenter.name}’s view`;
+
+    this.renderPeople();
+    this.renderTiles();
+  },
+
+  renderPeople() {
+    const avatar = p => `<span class="avatar ${p.id === S.presenter ? 'presenting' : ''} ${S.speaking.has(p.id) ? 'speaking' : ''}" data-person="${esc(p.id)}" style="--hue:${clamp(p.hue, 0, 360)}">${esc(initials(p.name))}<i class="dot ${p.mic ? '' : 'off'}"></i></span>`;
+    const label = p => p.id === Net.id ? `${p.name} (you)` : p.name;
+    $('#rail').innerHTML = S.people.map(p => `<button data-action="participants" data-tip="${esc(label(p))} · mic ${p.mic ? 'on' : 'off'}" aria-label="${esc(label(p))}">${avatar(p)}</button>`).join('')
+      + `<button class="add" data-action="invite" data-tip="Invite people" aria-label="Invite people">${icon('plus')}</button>`;
+    const media = (on, name, what) => `<span role="img" aria-label="${what} ${on ? 'on' : 'off'}">${icon(on ? name : name + '-off', on ? '' : 'off')}</span>`;
+    $('#peopleList').innerHTML = S.people.map(p => `<li>${avatar(p)}<div class="who"><b>${esc(label(p))}</b><small>${[p.host ? 'Host' : 'Guest', p.id === S.presenter ? 'Presenting' : ''].filter(Boolean).join(' · ')}</small></div>${media(p.mic, 'mic', 'Microphone')}${media(p.cam, 'cam', 'Camera')}</li>`).join('');
+  },
+
+  // Video tiles are kept and updated, so video never flickers
+  renderTiles() {
+    const box = $('#tiles');
+    const wanted = S.people.filter(p => p.cam).map(p => ({ p, stream: p.id === Net.id ? Media.cam && Media.av : Media.remote.get('av:' + p.id) })).filter(x => x.stream);
+    $$('.tile', box).forEach(el => { if (!wanted.some(x => x.p.id === el.dataset.person)) el.remove(); });
+    wanted.forEach(({ p, stream }) => {
+      let tile = $(`[data-person="${CSS.escape(p.id)}"]`, box);
+      if (!tile) {
+        tile = document.createElement('div');
+        tile.className = 'tile' + (p.id === Net.id ? ' me' : '');
+        tile.dataset.person = p.id;
+        tile.innerHTML = '<video autoplay playsinline muted></video><span></span>';
+        box.append(tile);
+      }
+      const v = $('video', tile);
+      if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); }
+      $('span', tile).textContent = p.id === Net.id ? 'You' : p.name;
+    });
+    box.classList.toggle('center', !S.live);
+  },
+
+  // Stops devices and connections, and returns to a clean home screen
+  teardown() {
+    Net.attempt++;
+    clearTimeout(Guest.timer);
+    Net.active = false;
+    Share.release();
+    Media.stopAll();
+    const peer = Net.peer;
+    Object.assign(Net, { peer: null, host: null, id: '', code: '', isHost: false });
+    Net.guests.clear();
+    setTimeout(() => peer?.destroy(), 300);     // lets the goodbye message go out first
+    Focus.set(false);
+    if (document.fullscreenElement) document.exitFullscreen();
+    S = freshState();
+    video.srcObject = null;
+    closeDialogs();
+    $$('.panel, #volumePop, #soundBanner').forEach(p => { p.hidden = true; });
+    Annotate.toggleBar(false);
+    Annotate.setTool('pointer');
+    $('#tiles').innerHTML = '';
+    $('#toasts').innerHTML = '';
+    $('#optLock').checked = false;
+    setConnecting('');
+    $('#app').hidden = true;
+    $('#home').hidden = false;
+  },
+  finish(title, text) {
+    this.teardown();
+    $('#endedTitle').textContent = title;
+    $('#endedText').textContent = text + ' Your camera, microphone and screen are off.';
+    $('#endedScreen').hidden = false;
+    $('#homeBtn').focus();
+  },
+  leave() {
+    if (Net.isHost) { Host.broadcast({ t:'end' }); this.finish('Session ended', 'The room is closed for everyone.'); }
+    else { send({ t:'bye' }); this.finish('You left the room', 'You can rejoin with the same code while the host is there.'); }
+  }
+};
+
+function setControl(sel, name, text, { tip, on = false, off = false, disabled = false }) {
+  const el = $(sel);
+  $('use', el).setAttribute('href', '#i-' + name);
+  $('small', el).textContent = text;
+  el.dataset.tip = tip;
+  el.setAttribute('aria-label', tip);
+  el.setAttribute('aria-disabled', disabled);
+  el.classList.toggle('on', on);
+  el.classList.toggle('off', off);
+}
+
+/* Clock and real connection quality (round-trip time between browsers) */
+setInterval(async () => {
+  if (!Net.active) return;
+  const s = Math.floor((Date.now() - Net.startedAt) / 1000);
+  const parts = [Math.floor(s / 60) % 60, s % 60];
+  if (s >= 3600) parts.unshift(Math.floor(s / 3600));
+  $('#clock').textContent = parts.map(n => String(n).padStart(2, '0')).join(':');
+  if (s % 3) return;
+  const conn = Net.isHost ? Net.guests.values().next().value?.conn : Net.host;
+  let rtt = null;
+  try {
+    (await conn?.peerConnection?.getStats())?.forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime != null) rtt = Math.round(r.currentRoundTripTime * 1000); });
+  } catch { /* connection just closed */ }
+  const label = !navigator.onLine ? 'Offline' : rtt === null ? 'Waiting' : rtt < 150 ? 'Good' : rtt < 350 ? 'Fair' : 'Weak';
+  $('#netText').textContent = label;
+  $('#netDot').className = 'dot ' + ({ Good:'good', Fair:'warn', Weak:'bad', Offline:'bad' }[label] || '');
+  $('#netChip').dataset.tip = rtt === null ? 'Quality appears once someone joins' : `Connection ${label.toLowerCase()}: ${rtt} ms round trip`;
+}, 1000);
+
+/* =========================================================
+   L. BUTTONS AND KEYBOARD
+   ========================================================= */
+const actions = {
+  mic: () => Media.toggleMic(),
+  camera: () => Media.toggleCam(),
+  volume: () => toggleVolume(),
+  share: () => iPresent() && Share.stream ? Share.stop() : Share.start(),
+  release: () => { S.granted = false; send({ t:'share', on:false }); },
+  pause: () => Share.togglePause(),
+  approve: () => { const to = S.asker; S.asker = null; Share.release(); send({ t:'answer', to, ok:true }); },
+  reject: () => { const to = S.asker; S.asker = null; send({ t:'answer', to, ok:false }); Room.render(); },
+  chat: () => togglePanel('#chatPanel'),
+  participants: () => togglePanel('#peoplePanel'),
+  annotate: () => Annotate.toggleBar(),
+  'anno-visibility': () => Annotate.setVisible(!prefs.annoVisible),
+  'anno-clear': () => Annotate.clear(),
+  focus: () => Focus.set(!S.focus),
+  fullscreen: () => toggleFullscreen(),
+  follow: () => Viewport.toggleFollow(),
+  'zoom-in': () => Viewport.zoomBy(1.25),
+  'zoom-out': () => Viewport.zoomBy(0.8),
+  'zoom-fit': () => Viewport.change({ zoom:1, cx:0.5, cy:0.5 }),
+  settings: () => { $('#roomInput').value = S.room; openDialog('#settingsDialog'); },
+  more: () => openDialog('#moreDialog'),
+  invite: () => openDialog('#inviteDialog'),
+  'copy-code': () => copy(Net.code, 'Code'),
+  'copy-link': () => copy(inviteLink(), 'Link'),
+  whatsapp: () => window.open('https://wa.me/?text=' + encodeURIComponent(`Join my Orbit room: ${inviteLink()}\nCode: ${Net.code}`), '_blank', 'noopener'),
+  'native-share': () => navigator.share ? navigator.share({ title:'Join my Orbit room', text:`Room code: ${Net.code}`, url: inviteLink() }).catch(() => {}) : copy(inviteLink(), 'Link'),
+  'enable-sound': () => {
+    getAudio();
+    $$('#audios audio').forEach(a => a.play().catch(() => {}));
+    video.muted = iPresent(); video.play().catch(() => {});
+    $('#soundBanner').hidden = true;
+  },
+  'jump-latest': () => Chat.jump(),
+  exit: () => Net.isHost
+    ? ask('End the session for everyone?', 'You’re the host. Everyone is disconnected and the chat is gone.', 'End session', () => Room.leave())
+    : ask('Leave the room?', 'Your camera, microphone and screen will turn off.', 'Leave', () => Room.leave())
+};
+const STAY_OPEN = ['copy-code', 'copy-link', 'whatsapp', 'native-share'];
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action],[data-tool],[data-color],[data-close]');
+  if (!el) { if (!e.target.closest('#volumePop')) toggleVolume(false); return; }
+  hideTip();
+  if (el.matches('[data-close]')) return el.closest('dialog').close();
+  if (el.matches('button[data-tool]')) return Annotate.setTool(el.dataset.tool);
+  if (el.dataset.color) {
+    prefs.color = el.dataset.color;
+    $$('[data-color]').forEach(b => b.setAttribute('aria-pressed', b === el));
+    return;
+  }
+  const name = el.dataset.action;
+  if (!name || !Net.active) return;
+  if (el.getAttribute('aria-disabled') === 'true') return toast(el.dataset.tip || 'Not available right now.');
+  if (el.closest('dialog') && !STAY_OPEN.includes(name)) el.closest('dialog').close();
+  if (name !== 'volume') toggleVolume(false);
+  actions[name]();
+});
+$('#confirmOk').addEventListener('click', () => { $('#confirmDialog').close(); confirmAction?.(); });
+document.addEventListener('pointerover', e => showTip(e.target.closest('[data-tip]')));
+document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) showTip(e.target.closest('[data-tip]')); });
+document.addEventListener('focusout', hideTip);
+
+document.addEventListener('keydown', e => {
+  if (!Net.active || $('dialog[open]')) return;
+  if (e.key === 'Escape') {
+    hideTip();
+    const panel = $$('.panel').find(p => !p.hidden);
+    if (!$('#volumePop').hidden) toggleVolume(false);
+    else if (panel && !S.focus) togglePanel('#' + panel.id);
+    else if (!$('#annoBar').hidden) Annotate.toggleBar(false);
+    else if (S.focus) Focus.set(false);
+    return;
+  }
+  if (!$('#optKeys').checked || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.matches('input, select, textarea')) return;
+  const tools = { 1:'pointer', 2:'pen', 3:'arrow', 4:'circle', 5:'eraser' };
+  const keys = { m:'mic', v:'camera', s:'share', c:'chat', a:'annotate', p:'participants', f:'focus', '+':'zoom-in', '=':'zoom-in', '-':'zoom-out', 0:'zoom-fit' };
+  const key = e.key.toLowerCase();
+  if (tools[key] && !$('#annoBar').hidden) return Annotate.setTool(tools[key]);
+  if (keys[key]) { e.preventDefault(); actions[keys[key]](); }
+});
+
+$('#roomInput').addEventListener('change', e => { if (Net.isHost) Host.publish(S.people, { room: e.target.value.trim() || 'Untitled room' }); });
+$('#optLock').addEventListener('change', e => { Host.locked = e.target.checked; });
+$('#quality').addEventListener('change', () => Share.retune());
+['#volume', '#volumeMobile'].forEach(sel => $(sel).addEventListener('input', e => setVolume(+e.target.value)));
+
+/* =========================================================
+   M. HOME SCREEN AND START
+   ========================================================= */
+$('#callBtn').addEventListener('click', () => { if (prepare('Opening your room…')) Host.start(null); });
+$('#liveBtn').addEventListener('click', async () => {
+  homeError('');
+  const screen = await Share.capture(homeError);     // the picker must open straight from the click
+  if (!screen) return;
+  if (prepare('Going live…')) Host.start(screen);
+  else screen.getTracks().forEach(t => t.stop());
+});
+$('#joinForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const code = readCode($('#codeInput').value);
+  if (!code) { homeError('Enter the 6-character room code, or paste the invite link.'); return $('#codeInput').focus(); }
+  if (prepare('Joining the room…')) Guest.join(code);
+});
+$('#joinTop').addEventListener('click', () => $('#codeInput').focus());
+$('#cancelConnect').addEventListener('click', () => { Host.pending?.getTracks().forEach(t => t.stop()); Room.teardown(); });
+$('#homeBtn').addEventListener('click', () => { $('#endedScreen').hidden = true; });
+$('#ownRoom').addEventListener('click', () => {
+  history.replaceState(null, '', location.pathname);
+  $('#hostChoices').hidden = false;
+  $('#ownRoom').hidden = true;
+  $('#greeting').textContent = 'Bring your people into orbit.';
+  $('#codeInput').value = '';
+});
+addEventListener('pagehide', () => { if (Net.active) Room.leave(); });
+
+$('#nameInput').value = store.get('orbit-name') || '';
+if (!canShare()) {
+  $('#liveBtn').disabled = true;
+  $('#liveHint').textContent = 'This device can’t capture its screen';
+}
+const hour = new Date().getHours();
+$('#subline').textContent = `Good ${hour >= 5 && hour < 12 ? 'morning' : hour >= 12 && hour < 17 ? 'afternoon' : 'evening'}. Start a call or go live, then send one link.`;
+const invited = readCode(new URLSearchParams(location.search).get('room') || '');
+if (invited) {                       // opened from an invite link
+  $('#greeting').textContent = 'You’re invited.';
+  $('#subline').textContent = 'Type your name, then press Join.';
+  $('#codeInput').value = invited;
+  $('#hostChoices').hidden = true;
+  $('#ownRoom').hidden = false;
+}
+</script>
+</body>
+</html>

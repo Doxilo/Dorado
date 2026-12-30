@@ -1,0 +1,6 @@
+{
+  "name": "Orbit",
+  "description": "Peer-to-peer calls, high-resolution screen sharing, live screen marking, and rich room chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
