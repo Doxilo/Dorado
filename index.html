@@ -2607,25 +2607,6 @@ const defaultPerms = () => ({
   hostClearOnly: false,
   slowMode: 0
 });
-const freshState = () => ({
-  people: [], presenter: null, live: false, paused: false, whiteboard: false, wbTheme: 'dark',
-  localWb: false, localWbTheme: prefs.wbDefault || 'dark', localShapes: [],
-  room: '',
-  perms: defaultPerms(),
-  knocking: [],
-  focus: false, following: false, asker: null, granted: false, waiting: false,
-  shapes: [], chat: [], sysNotes: [], unread: 0, unreadMarkAt: 0, speaking: new Set(), tool: 'pointer',
-  lastShapeTool: 'rect',
-  typing: new Map(), // peerId -> timeout
-  readBy: {},        // peerId -> last read timestamp
-  pinnedId: null,
-  replyTo: null, editingId: null, whisperTo: null, search: '', chatFilter: 'all',
-  selectedMember: null,
-  lastSentAt: 0,
-  autoRotatedSession: false
-});
-let S = freshState();
-const Net = { peer: null, id: '', hostPeerId: '', code: '', isHost: false, host: null, guests: new Map(), active: false, attempt: 0, startedAt: 0 };
 const prefs = {
   color: '#ff6270',
   hlColor: '#fde047',
@@ -2660,6 +2641,25 @@ const prefs = {
   turnPass: store.get('orbit-turn-pass', ''),
   icePolicy: store.get('orbit-ice-policy', 'all')
 };
+const freshState = () => ({
+  people: [], presenter: null, live: false, paused: false, whiteboard: false, wbTheme: 'dark',
+  localWb: false, localWbTheme: prefs.wbDefault || 'dark', localShapes: [],
+  room: '',
+  perms: defaultPerms(),
+  knocking: [],
+  focus: false, following: false, asker: null, granted: false, waiting: false,
+  shapes: [], chat: [], sysNotes: [], unread: 0, unreadMarkAt: 0, speaking: new Set(), tool: 'pointer',
+  lastShapeTool: 'rect',
+  typing: new Map(), // peerId -> timeout
+  readBy: {},        // peerId -> last read timestamp
+  pinnedId: null,
+  replyTo: null, editingId: null, whisperTo: null, search: '', chatFilter: 'all',
+  selectedMember: null,
+  lastSentAt: 0,
+  autoRotatedSession: false
+});
+let S = freshState();
+const Net = { peer: null, id: '', hostPeerId: '', code: '', isHost: false, host: null, guests: new Map(), active: false, attempt: 0, startedAt: 0 };
 const isWbOn = () => S.localWb || S.whiteboard;
 const wbThemeNow = () => S.localWb ? (S.localWbTheme || 'dark') : (S.wbTheme || 'dark');
 const canCanvas = () => S.live || S.whiteboard || S.localWb;
