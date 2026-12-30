@@ -2368,7 +2368,7 @@ input[type=password]:focus{outline:none;border-color:var(--accent)}
 
     <div class="set-group" data-pane="network" hidden>
       <div class="net-note" style="margin-top:0">
-        <b>Global Relay is ON automatically:</b> Google/Cloudflare/Twilio STUN, OpenRelay TURN (ports 80/443 TCP/TLS), and automatic Firebase RTDB live frame fallback work across countries (Saudi Arabia, Pakistan, UAE, Europe), VPNs, iPhone, Samsung &amp; PC.
+        <b>Global P2P + Live Frame Fallback is ON:</b> Fast Google/Cloudflare/Twilio/Nextcloud STUN servers and automatic live-frame relay fallback work across countries (Saudi Arabia, Pakistan, UAE, Europe), iPhone, Samsung &amp; PC. Add a custom TURN server below only if a strict firewall blocks direct P2P.
       </div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="optTurnEnabled"><span>Override with custom TURN server<small>Optional dedicated relay for heavy corporate firewalls.</small></span></label>
       <label class="field">TURN / STUN URL<input type="text" id="optTurnUrl" placeholder="turn:relay.example.com:443?transport=tcp" autocomplete="off" spellcheck="false"></label>
@@ -2788,11 +2788,16 @@ async function copy(text, label) {
 const FirebaseHub = {
   db: null,
   ready: false,
+  online: false,
+  probed: false,
+  probePromise: null,
   code: '',
   isHost: false,
   beat: null,
   busRef: null,
   busHandler: null,
+  joinRef: null,
+  joinHandler: null,
 
   init() {
     if (this.ready) return true;
@@ -2805,14 +2810,47 @@ const FirebaseHub = {
     } catch { return false; }
   },
 
+  async probe(force = false) {
+    if (!FIREBASE_CONFIG?.databaseURL) { this.online = false; this.probed = true; return false; }
+    if (this.probed && !force) return this.online;
+    if (this.probePromise && !force) return this.probePromise;
+    this.probePromise = (async () => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+      try {
+        const res = await fetch(`${FIREBASE_CONFIG.databaseURL}/orbitRooms.json?shallow=true`, { cache: 'no-store', signal: ctrl?.signal });
+        if (res.status === 404 || res.status === 401 || res.status === 403 || !res.ok) {
+          this.online = false;
+        } else {
+          const data = await res.json().catch(() => ({ error: true }));
+          this.online = !(data && typeof data === 'object' && 'error' in data);
+        }
+      } catch {
+        this.online = false;
+      } finally {
+        if (timer) clearTimeout(timer);
+        this.probed = true;
+        this.probePromise = null;
+      }
+      if (this.online) this.init();
+      return this.online;
+    })();
+    return this.probePromise;
+  },
+
+  markOffline() {
+    this.online = false;
+    this.probed = true;
+  },
+
   canRelay(msg) {
     if (!msg || typeof msg !== 'object') return false;
-    // Keep binary file chunks on PeerJS DataChannel only
-    return msg.t !== 'file-chunk';
+    return msg.t !== 'file-chunk' && msg.t !== 'relay-frame';
   },
 
   async registerRoom(code, hostPeerId, roomName) {
-    if (!this.init()) return false;
+    const ok = await this.probe();
+    if (!ok || !this.init()) return false;
     this.code = code; this.isHost = true;
     const roomRef = this.db.ref(`orbitRooms/${code}`);
     const metaRef = roomRef.child('meta');
@@ -2826,11 +2864,12 @@ const FirebaseHub = {
       try { roomRef.onDisconnect().remove(); } catch {}
       clearInterval(this.beat);
       this.beat = setInterval(() => {
-        if (!Net.active || !this.isHost || !this.code) return;
-        metaRef.update({ aliveAt: Date.now(), locked: !!Host.locked }).catch(() => {});
+        if (!Net.active || !this.isHost || !this.code || !this.online) return;
+        metaRef.update({ aliveAt: Date.now(), locked: !!Host.locked }).catch(() => this.markOffline());
       }, 15000);
       return true;
     } catch {
+      this.markOffline();
       return false;
     }
   },
@@ -2839,20 +2878,23 @@ const FirebaseHub = {
     try { return JSON.parse(JSON.stringify(obj)); } catch { return null; }
   },
 
-  async restGet(path, timeoutMs = 4000) {
-    if (!FIREBASE_CONFIG?.databaseURL) return null;
+  async restGet(path, timeoutMs = 3000) {
+    if (!FIREBASE_CONFIG?.databaseURL || (this.probed && !this.online)) return undefined;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await fetch(`${FIREBASE_CONFIG.databaseURL}/${path}.json`, { cache: 'no-store', signal: ctrl?.signal });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
+      if (!res.ok) { this.markOffline(); return undefined; }
+      const data = await res.json();
+      if (data && typeof data === 'object' && 'error' in data) { this.markOffline(); return undefined; }
+      this.online = true; this.probed = true;
+      return data;
+    } catch { return undefined; }
     finally { if (timer) clearTimeout(timer); }
   },
 
-  async restPost(path, data, timeoutMs = 4000) {
-    if (!FIREBASE_CONFIG?.databaseURL) return false;
+  async restPost(path, data, timeoutMs = 3000) {
+    if (!FIREBASE_CONFIG?.databaseURL || !this.online) return false;
     const body = this.clean(data);
     if (!body) return false;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -2864,33 +2906,28 @@ const FirebaseHub = {
         body: JSON.stringify(body),
         signal: ctrl?.signal
       });
-      return res.ok;
+      if (!res.ok) { this.markOffline(); return false; }
+      return true;
     } catch { return false; }
     finally { if (timer) clearTimeout(timer); }
   },
 
   async lookupRoom(code) {
-    if (!this.init()) return { status: 'unavailable' };
+    const alive = await this.probe();
+    if (!alive) return { status: 'unavailable' };
     try {
-      const snap = await Promise.race([
-        this.db.ref(`orbitRooms/${code}/meta`).once('value'),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500))
-      ]);
-      const meta = snap.val();
+      const meta = await this.restGet(`orbitRooms/${code}/meta`, 3000);
+      if (meta === undefined) return { status: 'unavailable' };
       if (!meta || !meta.hostPeerId) return { status: 'missing' };
       if (Date.now() - (Number(meta.aliveAt) || 0) > 180000) return { status: 'missing' };
       return { status: 'live', meta };
     } catch {
-      const meta = await this.restGet(`orbitRooms/${code}/meta`, 3500);
-      if (meta === null) return { status: 'unavailable' };
-      if (!meta || !meta.hostPeerId) return { status: 'missing' };
-      if (Date.now() - (Number(meta.aliveAt) || 0) > 180000) return { status: 'missing' };
-      return { status: 'live', meta };
+      return { status: 'unavailable' };
     }
   },
 
   openBus(code, isHost, myPeerId, onMsg) {
-    if (!this.init()) return false;
+    if (!this.online || !this.init()) return false;
     this.closeBus();
     this.code = code; this.isHost = isHost;
     const safeId = String(myPeerId || '').replace(/[.#$/\[\]]/g, '_');
@@ -2902,19 +2939,19 @@ const FirebaseHub = {
       try { onMsg(String(val.from || ''), val.msg); } catch (err) { console.error('bus msg error', err); }
     };
     try {
-      ref.on('child_added', handler, () => {});
+      ref.on('child_added', handler, () => this.markOffline());
       return true;
     } catch { return false; }
   },
 
   setJoinSlot(targetPeerId, msg) {
-    if (!this.code || !targetPeerId || !msg) return false;
+    if (!this.online || !this.code || !targetPeerId || !msg) return false;
     const safeTarget = String(targetPeerId).replace(/[.#$/\[\]]/g, '_');
     const payload = this.clean({ msg, at: Date.now() });
     if (!payload) return false;
     if (this.ready && this.db) {
       try {
-        this.db.ref(`orbitRooms/${this.code}/joins/${safeTarget}`).set(payload).catch(() => {});
+        this.db.ref(`orbitRooms/${this.code}/joins/${safeTarget}`).set(payload).catch(() => this.markOffline());
         return true;
       } catch {}
     }
@@ -2922,7 +2959,7 @@ const FirebaseHub = {
   },
 
   watchJoinSlot(code, myPeerId, onMsg) {
-    if (!this.init() || !code || !myPeerId) return;
+    if (!this.online || !this.init() || !code || !myPeerId) return;
     this.closeJoinSlot();
     const safeId = String(myPeerId).replace(/[.#$/\[\]]/g, '_');
     const ref = this.joinRef = this.db.ref(`orbitRooms/${code}/joins/${safeId}`);
@@ -2931,12 +2968,12 @@ const FirebaseHub = {
       if (!val || typeof val !== 'object' || !val.msg) return;
       try { onMsg(val.msg); } catch (err) { console.error('join slot error', err); }
     };
-    try { ref.on('value', handler, () => {}); } catch {}
+    try { ref.on('value', handler, () => this.markOffline()); } catch {}
   },
 
   clearJoinSlot(code, myPeerId) {
     const c = code || this.code;
-    if (!this.ready || !this.db || !c || !myPeerId) return;
+    if (!this.online || !this.ready || !this.db || !c || !myPeerId) return;
     const safeId = String(myPeerId).replace(/[.#$/\[\]]/g, '_');
     try { this.db.ref(`orbitRooms/${c}/joins/${safeId}`).remove().catch(() => {}); } catch {}
   },
@@ -2949,7 +2986,7 @@ const FirebaseHub = {
   },
 
   pushTo(targetPeerId, fromPeerId, msg) {
-    if (!this.code || !targetPeerId || !this.canRelay(msg)) return false;
+    if (!this.online || !this.code || !targetPeerId || !this.canRelay(msg)) return false;
     const safeTarget = String(targetPeerId).replace(/[.#$/\[\]]/g, '_');
     const payload = this.clean({ from: String(fromPeerId || ''), msg, at: Date.now() });
     if (!payload) return false;
@@ -2976,7 +3013,7 @@ const FirebaseHub = {
   cleanup() {
     clearInterval(this.beat); this.beat = null;
     this.closeBus();
-    if (this.ready && this.isHost && this.code) {
+    if (this.online && this.ready && this.isHost && this.code) {
       try { this.db.ref(`orbitRooms/${this.code}`).remove().catch(() => {}); } catch {}
     }
     this.code = ''; this.isHost = false;
@@ -2996,6 +3033,7 @@ const LiveRelay = {
   canvas: null,
   ctx: null,
   capVideo: null,
+  capStream: null,
   subRef: null,
   subHandler: null,
   active: false,
@@ -3006,19 +3044,44 @@ const LiveRelay = {
   lastSeq: 0,
   lastFrameAt: 0,
   fallbackTimer: null,
-  quality: 0.52,
-  maxW: 800,
+  quality: 0.5,
+  maxW: 760,
 
   isViewerActive() { return this.active && this.w > 0 && this.h > 0; },
 
-  // Viewer side: ask presenter to send relay frames and subscribe to single node
+  // Viewer side: ask presenter to stream compact JPEG frames (DataChannel first, Firebase RTDB bonus if online)
   request(reason = 'auto') {
-    if (!Net.active || !S.live || S.whiteboard || iPresent() || !S.presenter) return;
-    if (this.wanted && this.subRef) return;
+    if (!Net.active || !S.live || isWbOn() || iPresent() || !S.presenter) return;
     this.wanted = true;
-    this.subscribe();
+    if (FirebaseHub.online) this.subscribe();
     send({ t:'relay-req', on: true, to: S.presenter });
-    if (reason === 'manual') toast('Switching to global relay mode for smooth viewing…');
+    if (reason === 'manual') toast('Switching to smooth relay frames…');
+  },
+
+  onFrame(val) {
+    if (!val || !val.img || !Net.active || !S.live || isWbOn() || iPresent()) return;
+    if (val.from && val.from !== S.presenter) return;
+    if (val.seq && val.seq <= this.lastSeq) return;
+    this.lastSeq = val.seq || (this.lastSeq + 1);
+    this.lastFrameAt = Date.now();
+    this.w = Number(val.w) || 1280;
+    this.h = Number(val.h) || 720;
+    const img = relayImg();
+    if (!img) return;
+    if (video.readyState < 2 || video.paused || !video.videoWidth) {
+      const wasActive = this.active;
+      this.active = true;
+      img.src = val.img;
+      img.hidden = false;
+      video.hidden = true;
+      clearTimeout(Room.videoWaitTimer); Room.videoWaitTimer = null;
+      $('#videoWait').hidden = true;
+      if (!wasActive) {
+        Room.render();
+        Viewport.maybeAutoRotate();
+      }
+      Viewport.layout();
+    }
   },
 
   releaseViewer(notify = true) {
@@ -3039,36 +3102,28 @@ const LiveRelay = {
   },
 
   subscribe() {
-    if (this.subRef || !FirebaseHub.init() || !Net.code) return;
+    if (this.subRef || !FirebaseHub.online || !FirebaseHub.init() || !Net.code) return;
     const ref = this.subRef = FirebaseHub.db.ref(`orbitRooms/${Net.code}/frame`);
-    const handler = this.subHandler = snap => {
-      const val = snap.val();
-      if (!val || !val.img || !Net.active || !S.live || S.whiteboard || iPresent()) return;
-      if (val.from && val.from !== S.presenter) return;
-      if (val.seq && val.seq <= this.lastSeq) return;
-      this.lastSeq = val.seq || (this.lastSeq + 1);
-      this.lastFrameAt = Date.now();
-      this.w = Number(val.w) || 1280;
-      this.h = Number(val.h) || 720;
-      const img = relayImg();
-      if (!img) return;
-      // Only show relay image if native WebRTC video isn't actively playing decoded frames
-      if (video.readyState < 2 || video.paused || !video.videoWidth) {
-        const wasActive = this.active;
-        this.active = true;
-        img.src = val.img;
-        img.hidden = false;
-        video.hidden = true;
-        clearTimeout(Room.videoWaitTimer); Room.videoWaitTimer = null;
-        $('#videoWait').hidden = true;
-        if (!wasActive) {
-          Room.render();
-          Viewport.maybeAutoRotate();
-        }
-        Viewport.layout();
-      }
-    };
-    try { ref.on('value', handler, () => {}); } catch {}
+    const handler = this.subHandler = snap => this.onFrame(snap.val());
+    try { ref.on('value', handler, () => FirebaseHub.markOffline()); } catch {}
+  },
+
+  ensureCapVideo() {
+    if (!Share.stream) return null;
+    if (!this.capVideo) {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      this.capVideo = v;
+    }
+    if (this.capStream !== Share.stream || this.capVideo.srcObject !== Share.stream) {
+      this.capStream = Share.stream;
+      this.capVideo.srcObject = Share.stream;
+      this.capVideo.play().catch(() => {});
+    }
+    return this.capVideo.videoWidth > 0 && this.capVideo.readyState >= 2 ? this.capVideo
+      : (video.videoWidth > 0 && video.readyState >= 2 ? video : null);
   },
 
   // Presenter side: handle viewer request
@@ -3085,27 +3140,26 @@ const LiveRelay = {
 
   startSending() {
     if (this.sendTimer || !iPresent() || !Share.stream) return;
-    if (!FirebaseHub.init() || !Net.code) return;
     if (!this.canvas) {
       this.canvas = document.createElement('canvas');
       this.ctx = this.canvas.getContext('2d');
     }
     this.seq = 0;
-    this.maxW = 800;
-    this.quality = 0.52;
+    this.maxW = 760;
+    this.quality = 0.5;
     const tick = () => {
       if (!Net.active || !iPresent() || !Share.stream || !this.reqBy.size) {
         this.stopSending(true);
         return;
       }
       if (!S.paused && !this.sending) this.pushOneFrame();
-      this.sendTimer = setTimeout(tick, document.hidden ? 1400 : 720);
+      this.sendTimer = setTimeout(tick, document.hidden ? 1100 : 520);
     };
     tick();
   },
 
   pushOneFrame() {
-    const src = video.videoWidth > 0 && video.readyState >= 2 ? video : null;
+    const src = this.ensureCapVideo();
     if (!src || !this.ctx) return;
     const vw = src.videoWidth, vh = src.videoHeight;
     if (!vw || !vh) return;
@@ -3118,15 +3172,29 @@ const LiveRelay = {
     try {
       this.ctx.drawImage(src, 0, 0, w, h);
       let img = this.canvas.toDataURL('image/jpeg', this.quality);
-      if (img.length > 90000) {
-        this.maxW = 640; this.quality = 0.38;
+      if (img.length > 52000) {
+        this.maxW = 640; this.quality = 0.36;
         img = this.canvas.toDataURL('image/jpeg', this.quality);
       }
-      this.sending = true;
-      const ref = FirebaseHub.db.ref(`orbitRooms/${Net.code}/frame`);
-      ref.set({ seq: ++this.seq, w: vw, h: vh, img, from: Net.id, at: Date.now() })
-        .catch(() => {})
-        .finally(() => { this.sending = false; });
+      const frameMsg = { t:'relay-frame', seq: ++this.seq, w: vw, h: vh, img, from: Net.id, at: Date.now() };
+      // 1. Primary: send directly over open PeerJS DataChannels (works with zero Firebase dependency!)
+      this.reqBy.forEach(viewerId => {
+        if (viewerId === Net.id) return;
+        const dc = Net.isHost ? Net.guests.get(viewerId)?.conn : Net.host;
+        if (dc?.open) {
+          const buf = dc.dataChannel?.bufferedAmount || 0;
+          if (buf < 160000) {
+            try { dc.send(frameMsg); } catch {}
+          }
+        }
+      });
+      // 2. Bonus: overwrite single Firebase RTDB node if Firebase is genuinely online
+      if (FirebaseHub.online && FirebaseHub.ready && Net.code) {
+        this.sending = true;
+        FirebaseHub.db.ref(`orbitRooms/${Net.code}/frame`).set({ seq: frameMsg.seq, w: vw, h: vh, img, from: Net.id, at: frameMsg.at })
+          .catch(() => FirebaseHub.markOffline())
+          .finally(() => { this.sending = false; });
+      }
     } catch { this.sending = false; }
   },
 
@@ -3134,7 +3202,11 @@ const LiveRelay = {
     clearTimeout(this.sendTimer); this.sendTimer = null;
     this.sending = false;
     this.reqBy.clear();
-    if (clearRemote && FirebaseHub.ready && Net.code && iPresent()) {
+    if (this.capVideo) {
+      try { this.capVideo.srcObject = null; } catch {}
+      this.capStream = null;
+    }
+    if (clearRemote && FirebaseHub.online && FirebaseHub.ready && Net.code && iPresent()) {
       try { FirebaseHub.db.ref(`orbitRooms/${Net.code}/frame`).remove().catch(() => {}); } catch {}
     }
   },
@@ -3154,6 +3226,8 @@ function send(msg) {
   else if (Net.active && Net.hostPeerId) FirebaseHub.pushTo(Net.hostPeerId, Net.id, msg);
 }
 function buildPeerOptions() {
+  // Fast global STUN servers only — avoids 15–40s ICE stalls from unreachable public TURN relays.
+  // Users behind strict corporate/carrier firewalls can enable a custom TURN server in Settings.
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
@@ -3162,16 +3236,12 @@ function buildPeerOptions() {
     { urls: 'stun:stun4.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:global.stun.twilio.com:3478' },
+    { urls: 'stun:stun.nextcloud.com:443' },
     { urls: 'stun:stun.stunprotocol.org:3478' },
-    { urls: 'stun:stun.sipgate.net:3478' },
-    { urls: 'stun:openrelay.metered.ca:80' },
-    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+    { urls: 'stun:stun.sipgate.net:3478' }
   ];
   const opts = { ...PEER_OPTIONS };
-  const baseConfig = { iceCandidatePoolSize: 10, ...(PEER_OPTIONS.config || {}) };
+  const baseConfig = { iceCandidatePoolSize: 4, ...(PEER_OPTIONS.config || {}) };
   if (Array.isArray(baseConfig.iceServers)) iceServers.push(...baseConfig.iceServers);
   const url = String(prefs.turnUrl || '').trim();
   if (prefs.turnEnabled && /^(stuns?|turns?):/i.test(url)) {
@@ -3212,11 +3282,11 @@ function homeError(text) {
 function setConnecting(text) { $('#connectingText').textContent = text || ''; $('#connecting').hidden = !text; }
 function prepare(text) {
   if (!window.isSecureContext) { homeError('Calls require HTTPS or localhost.'); return false; }
-  const fbOk = FirebaseHub.init();
-  if (typeof Peer === 'undefined' && !fbOk) {
+  if (typeof Peer === 'undefined') {
     homeError('Connection library failed to load. Check your internet and reload.');
     return false;
   }
+  FirebaseHub.probe().catch(() => {});
   store.set('orbit-name', $('#nameInput').value.trim());
   homeError('');
   setConnecting(text);
@@ -3234,6 +3304,7 @@ const Host = {
   knockQueue: new Map(),
   fxLast: new Map(),
   fileMeta: new Map(),
+  relayWatchers: new Set(),
 
   start(screen, tries = 0) {
     const attempt = tries ? Net.attempt : ++Net.attempt;
@@ -3254,50 +3325,62 @@ const Host = {
       this.knockQueue.clear();
       this.fxLast.clear();
       this.fileMeta.clear();
+      this.relayWatchers.clear();
       const name = cleanName($('#nameInput').value);
       S.room = `${name}’s room`;
       S.perms = { ...this.perms };
       S.wbTheme = WB_THEMES.includes(prefs.wbDefault) ? prefs.wbDefault : 'dark';
       S.people = [{ id, name, hue: 238, mic:false, cam:false, host:true, hand:false, chatMuted:false, drawBlocked:false, warnings:0 }];
       Room.enter();
-      FirebaseHub.registerRoom(code, id, S.room);
-      FirebaseHub.openBus(code, true, id, (fromId, msg) => this.handleBus(fromId, msg));
+      FirebaseHub.probe().then(ok => {
+        if (!ok || attempt !== Net.attempt || !Net.active) return;
+        FirebaseHub.registerRoom(code, id, S.room);
+        FirebaseHub.openBus(code, true, id, (fromId, msg) => this.handleBus(fromId, msg));
+      });
       if (screen) Share.use(screen); else Media.toggleMic();
       openDialog('#inviteDialog');
     };
 
-    const fbReady = FirebaseHub.init();
-    if (fbReady) {
-      // Enter immediately via Firebase signaling bus so Host never waits on slow/blocked PeerJS cloud
-      enterAsHost(hostId);
-    }
-
     if (typeof Peer === 'undefined') {
-      if (!fbReady) failToHome('Connection library failed to load. Please refresh the page.');
-      return;
+      return failToHome('Connection library failed to load. Please refresh the page.');
     }
 
     const peer = Net.peer = makePeer(hostId);
+    const openTimer = setTimeout(() => {
+      if (attempt !== Net.attempt || Net.active) return;
+      failToHome('Could not reach the connection server. Check your internet and try again.');
+    }, 15000);
+
     peer.on('open', id => {
+      clearTimeout(openTimer);
       if (attempt !== Net.attempt) return;
       if (!Net.active) {
         enterAsHost(id);
-      } else {
+      } else if (Net.id !== id) {
+        const oldId = Net.id;
         Net.id = id;
+        S.people = S.people.map(p => p.id === oldId ? { ...p, id } : p);
+        if (S.presenter === oldId) S.presenter = id;
+        if (FirebaseHub.online) FirebaseHub.registerRoom(code, id, S.room);
         Media.reconcile();
       }
     });
     peer.on('connection', conn => this.accept(conn));
     peer.on('error', err => {
+      clearTimeout(openTimer);
       if (attempt !== Net.attempt) return;
       if (err.type === 'unavailable-id' && tries < 3 && !Net.active) {
         try { peer.destroy(); } catch {}
         return this.start(screen, tries + 1);
       }
-      if (Net.active && FirebaseHub.ready) return;
-      screen?.getTracks().forEach(t => t.stop());
-      this.pending = null;
-      failToHome(connectionError(err));
+      if (Net.active && FirebaseHub.online) return;
+      if (!Net.active) {
+        screen?.getTracks().forEach(t => t.stop());
+        this.pending = null;
+        failToHome(connectionError(err));
+      } else if (err.type !== 'peer-unavailable') {
+        toast(connectionError(err), { tone:'warn' });
+      }
     });
   },
 
@@ -3437,8 +3520,8 @@ const Host = {
     });
     const cleanup = () => {
       const g = Net.guests.get(conn.peer);
-      // If Firebase bus is active, wait for heartbeat expiry instead of instant drop on transient DC glitch
-      if (g && FirebaseHub.ready) { g.conn = null; return; }
+      // Only defer disconnect if Firebase signaling bus is genuinely online
+      if (g && FirebaseHub.online) { g.conn = null; return; }
       if (this.knockQueue.delete(conn.peer)) this.publishKnocks();
       this.remove(conn.peer);
     };
@@ -3473,9 +3556,12 @@ const Host = {
     if (!guest) return;
     Net.guests.delete(id);
     this.fxLast.delete(id);
+    this.relayWatchers.delete(id);
+    LiveRelay.reqBy.delete(id);
     FirebaseHub.clearJoinSlot(Net.code, id);
     try { guest.conn?.close(); } catch {}
     const patch = S.presenter === id ? { presenter:null, live:false, paused:false } : {};
+    if (S.presenter === id) this.relayWatchers.clear();
     this.publish(S.people.filter(p => p.id !== id), patch);
   },
 
@@ -3667,7 +3753,7 @@ const Host = {
         }
         if (S.presenter && !presenting) return this.to(from, { t:'answer', ok:false, reason:'Someone else is already presenting. Ask to take over.' });
         if (msg.on) this.publish(S.people, { presenter: from, live: true, paused: !!msg.paused });
-        else if (presenting) this.publish(S.people, { presenter: null, live: false, paused: false });
+        else if (presenting) { this.relayWatchers.clear(); this.publish(S.people, { presenter: null, live: false, paused: false }); }
         break;
       case 'request-screen-resend':
         if (!S.live || !S.presenter) return;
@@ -3676,8 +3762,18 @@ const Host = {
         break;
       case 'relay-req':
         if (!S.live || !S.presenter) return;
-        if (S.presenter === Net.id && Share.stream) LiveRelay.onRequest(from, !!msg.on);
-        else if (S.presenter !== from) this.to(S.presenter, { t:'relay-req', on: !!msg.on, from });
+        if (S.presenter === Net.id && Share.stream) {
+          LiveRelay.onRequest(from, !!msg.on);
+        } else if (S.presenter !== from) {
+          if (msg.on) this.relayWatchers.add(from); else this.relayWatchers.delete(from);
+          this.to(S.presenter, { t:'relay-req', on: !!msg.on, from });
+        }
+        break;
+      case 'relay-frame':
+        if (!S.live || S.presenter !== from) return;
+        // Forward presenter relay frames to every viewer that requested relay (works when a guest presents!)
+        this.relayWatchers.forEach(vid => { if (vid !== from && vid !== Net.id) this.to(vid, msg); });
+        if (from !== Net.id) Room.apply(msg);
         break;
       case 'ask':
         // Forward share permission request to host (when locked) or active presenter
@@ -3894,26 +3990,25 @@ const Guest = {
     }
     if (Net.active) Room.apply(msg);
   },
-  join(code) {
-    const attempt = ++Net.attempt;
+  join(code, idTry = 0) {
+    const attempt = idTry ? Net.attempt : ++Net.attempt;
     const name = cleanName($('#nameInput').value);
     const current = () => attempt === Net.attempt;
     this.clearTimers();
-    setConnecting('Joining room…');
+    setConnecting(idTry ? `Retrying connection (${idTry})…` : 'Connecting to room…');
 
-    // Deterministic shared ID across PeerJS, Firebase bus, and persistent join mailbox
     const myId = 'g-' + uid().replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
     const safeMyId = myId.replace(/[.#$/\[\]]/g, '_');
     let targetPeerId = PREFIX + code;
     let busOpened = false;
-    let dcAttempted = false;
+    let dcAttempt = 0;
+    let unavailableRetried = false;
 
     Object.assign(Net, { id: myId, code, isHost: false, hostPeerId: targetPeerId });
 
     const sendHelloBus = () => {
-      if (!current() || Net.active || !targetPeerId) return;
-      FirebaseHub.init();
-      if (!busOpened && FirebaseHub.ready) {
+      if (!current() || Net.active || !targetPeerId || !FirebaseHub.online) return;
+      if (!busOpened) {
         busOpened = true;
         FirebaseHub.openBus(code, false, myId, (_, msg) => this.handleMsg(current, msg));
         FirebaseHub.watchJoinSlot(code, myId, msg => this.handleMsg(current, msg));
@@ -3922,85 +4017,102 @@ const Guest = {
     };
 
     const pollJoinSlotRest = async () => {
-      if (!current() || Net.active) return;
-      const val = await FirebaseHub.restGet(`orbitRooms/${code}/joins/${safeMyId}`, 3000);
+      if (!current() || Net.active || !FirebaseHub.online) return;
+      const val = await FirebaseHub.restGet(`orbitRooms/${code}/joins/${safeMyId}`, 2500);
       if (current() && !Net.active && val && val.msg) {
         this.handleMsg(current, val.msg);
       }
     };
 
-    const openDC = () => {
+    const openDC = (force = false) => {
       if (!current() || !Net.peer || Net.peer.destroyed || !Net.peer.open || !targetPeerId) return;
-      if (Net.host?.open) return;
-      if (dcAttempted && Net.host && Net.host.peerConnection && ['new', 'checking', 'connecting', 'connected'].includes(Net.host.peerConnection.iceConnectionState)) return;
-      dcAttempted = true;
-      try { if (Net.host) Net.host.close(); } catch {}
-      const conn = Net.host = Net.peer.connect(targetPeerId, { reliable: true });
+      if (Net.host?.open) {
+        try { Net.host.send({ t:'hello', name }); } catch {}
+        return;
+      }
+      if (!force && Net.host?.peerConnection && ['connecting', 'connected'].includes(Net.host.peerConnection.iceConnectionState)) return;
+      dcAttempt++;
+      if (!Net.active && dcAttempt > 1) setConnecting(`Connecting to host (try ${Math.min(dcAttempt, 3)}/3)…`);
+      try { Net.host?.close(); } catch {}
+      const conn = Net.host = Net.peer.connect(targetPeerId, { reliable: true, serialization: 'json' });
       conn.on('open', () => {
         if (!current()) return;
+        this.seen = Date.now();
         conn.send({ t:'hello', name });
       });
       conn.on('data', msg => this.handleMsg(current, msg));
+      conn.peerConnection?.addEventListener('iceconnectionstatechange', () => {
+        const st = conn.peerConnection?.iceConnectionState;
+        if (st === 'failed' || st === 'disconnected') {
+          try { conn.peerConnection.restartIce?.(); } catch {}
+        }
+      });
       conn.on('close', () => {
-        dcAttempted = false;
-        if (current() && Net.active && !FirebaseHub.ready) Room.finish('Connection to the room was lost', 'The host left, or your network dropped.');
+        if (current() && Net.active && !FirebaseHub.online) {
+          Room.finish('Connection to the room was lost', 'The host left, or your network dropped.');
+        }
       });
       conn.on('error', () => {
-        dcAttempted = false;
-        if (current() && Net.active && !FirebaseHub.ready) Room.finish('Connection to the room was lost', 'Please try rejoining with the room code.');
+        if (current() && Net.active && !FirebaseHub.online) {
+          Room.finish('Connection to the room was lost', 'Please try rejoining with the room code.');
+        }
       });
     };
 
-    // 1. Open Firebase bus + persistent join mailbox & send hello IMMEDIATELY (0ms wait)
-    sendHelloBus();
-
-    // 2. Lookup exact hostPeerId in parallel (with HTTPS REST fallback)
+    // 1. Optional Firebase RTDB lookup (only acts if RTDB is genuinely online)
     FirebaseHub.lookupRoom(code).then(lookup => {
-      if (!current() || Net.active) return;
-      if (lookup.status === 'missing') {
-        return failToHome('No live room has that code, or the host already closed it.');
-      }
+      if (!current() || Net.active || lookup.status !== 'live') return;
       if (lookup.meta?.hostPeerId && lookup.meta.hostPeerId !== targetPeerId) {
         targetPeerId = lookup.meta.hostPeerId;
         Net.hostPeerId = targetPeerId;
-        sendHelloBus();
-        openDC();
-      } else if (lookup.status === 'live') {
-        sendHelloBus();
       }
+      sendHelloBus();
+      openDC(true);
     });
 
-    // 3. Fast HTTPS REST join-slot checks + idempotent hello retries (Host resends welcome!)
-    [1200, 3000, 6000, 10000, 14000].forEach(ms => {
+    // 2. Active PeerJS DC retries (unsticks stalled ICE handshakes cleanly)
+    [5500, 11500, 18000].forEach(ms => {
       this.retryTimers.push(setTimeout(() => {
         if (!current() || Net.active) return;
         pollJoinSlotRest();
-        if (ms === 3000 || ms === 6000 || ms === 10000) {
-          sendHelloBus();
-          openDC();
-        }
+        sendHelloBus();
+        openDC(true);
       }, ms));
     });
 
-    // 4. Timeout fallback
+    // 3. Final timeout fallback (26s across 3 active connection attempts)
     this.timer = setTimeout(() => {
       if (current() && !Net.active) {
-        failToHome('The room didn’t answer. Double-check the room code or ask the host to tap Refresh.');
+        failToHome('The room didn’t answer. Double-check the code, ask the host to stay on the page, or try another network/TURN server.');
       }
-    }, 18000);
+    }, 26000);
 
-    // 5. Connect PeerJS in background using the SAME shared ID for WebRTC voice/cam/screen
-    if (typeof Peer === 'undefined') return;
+    // 4. Primary: Connect PeerJS immediately using deterministic ID
+    if (typeof Peer === 'undefined') return failToHome('Connection library failed to load. Refresh the page.');
     const peer = Net.peer = makePeer(myId);
     peer.on('open', id => {
       if (!current()) return;
       Net.id = id;
-      openDC();
+      openDC(true);
       if (Net.active) Media.reconcile();
     });
     peer.on('error', err => {
       if (!current()) return;
-      if (FirebaseHub.ready) return;
+      if (err.type === 'unavailable-id' && idTry < 2 && !Net.active) {
+        try { peer.destroy(); } catch {}
+        return this.join(code, idTry + 1);
+      }
+      if (err.type === 'peer-unavailable' && !Net.active) {
+        if (!unavailableRetried) {
+          unavailableRetried = true;
+          this.retryTimers.push(setTimeout(() => { if (current() && !Net.active) openDC(true); }, 1800));
+          return;
+        }
+        if (!FirebaseHub.online) {
+          return failToHome('No live room has that code. Make sure the host created the room and kept the tab open.');
+        }
+      }
+      if (FirebaseHub.online) return;
       if (!Net.active) failToHome(connectionError(err));
     });
   }
@@ -4087,8 +4199,12 @@ const Media = {
       if (!call) return;
       this.out.set(key, { call, stream });
       call.peerConnection?.addEventListener('iceconnectionstatechange', () => {
-        if (call.peerConnection?.iceConnectionState === 'failed') {
+        const st = call.peerConnection?.iceConnectionState;
+        if (st === 'failed' || st === 'disconnected') {
           try { call.peerConnection.restartIce?.(); } catch {}
+          if (kind === 'screen' && st === 'failed') {
+            setTimeout(() => { if (Net.active && Share.stream && iPresent()) this.resendScreenTo(id); }, 2500);
+          }
         }
       });
       if (kind === 'screen') Share.tune(call);
@@ -4120,9 +4236,14 @@ const Media = {
       Room.render();
     });
     call.peerConnection?.addEventListener('iceconnectionstatechange', () => {
-      if (call.peerConnection?.iceConnectionState === 'failed') {
+      const st = call.peerConnection?.iceConnectionState;
+      if (st === 'failed' || st === 'disconnected') {
         try { call.peerConnection.restartIce?.(); } catch {}
+        if (kind === 'screen' && !iPresent() && S.live) LiveRelay.request('auto');
       }
+    });
+    call.on('error', () => {
+      if (kind === 'screen' && !iPresent() && S.live) LiveRelay.request('auto');
     });
     call.on('close', () => {
       if (this.remote.get(key) && call.remoteStream === this.remote.get(key)) {
@@ -5410,14 +5531,20 @@ const Recorder = {
   start() {
     if (typeof MediaRecorder === 'undefined') return toast('Recording isn’t supported in this browser.', { tone:'bad' });
     if (!canCanvas()) return toast('Share a screen or open the whiteboard before recording.', { tone:'warn' });
-    const w = S.whiteboard ? 1280 : Math.min(1280, video.videoWidth || 1280);
-    const h = S.whiteboard ? 720 : Math.round(w / ((video.videoWidth && video.videoHeight) ? video.videoWidth / video.videoHeight : 16 / 9));
+    const wbOn = isWbOn();
+    const rImg = relayImg();
+    const useRelay = LiveRelay.isViewerActive() && rImg && !rImg.hidden && rImg.naturalWidth > 0;
+    const srcW = useRelay ? rImg.naturalWidth : (video.videoWidth || 1280);
+    const srcH = useRelay ? rImg.naturalHeight : (video.videoHeight || 720);
+    const w = wbOn ? 1280 : Math.min(1280, srcW);
+    const h = wbOn ? 720 : Math.round(w / (srcW && srcH ? srcW / srcH : 16 / 9));
     const c = this.canvas = document.createElement('canvas');
     c.width = w; c.height = h;
     const oc = this.ctx = c.getContext('2d');
     const paint = () => {
-      if (S.whiteboard) Annotate.paintWbBg(oc, w, h, S.wbTheme);
-      else if (video.readyState >= 2) oc.drawImage(video, 0, 0, w, h);
+      if (isWbOn()) Annotate.paintWbBg(oc, w, h, wbThemeNow());
+      else if (video.readyState >= 2 && !video.hidden) oc.drawImage(video, 0, 0, w, h);
+      else if (rImg && !rImg.hidden && rImg.naturalWidth > 0) oc.drawImage(rImg, 0, 0, w, h);
       else { oc.fillStyle = '#07090e'; oc.fillRect(0, 0, w, h); }
       if (prefs.annoVisible && canvas.width) oc.drawImage(canvas, 0, 0, w, h);
     };
@@ -6812,6 +6939,9 @@ const Room = {
       case 'relay-req':
         if (S.presenter === Net.id && Share.stream && msg.from) LiveRelay.onRequest(msg.from, !!msg.on);
         return;
+      case 'relay-frame':
+        LiveRelay.onFrame(msg);
+        return;
       case 'view': return Viewport.presenterMoved(msg.v);
       case 'anno': return Annotate.receive(msg);
       case 'laser': return Annotate.receiveLaser(msg);
@@ -6837,6 +6967,9 @@ const Room = {
     const stream = !S.live ? null : mine ? Share.stream : Media.remote.get('screen:' + S.presenter) || null;
     if (video.srcObject !== stream) {
       video.srcObject = stream;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
       // Always start muted so mobile browsers decode and render video frames immediately without autoplay stalls
       video.muted = true;
       if (stream) {
@@ -6870,12 +7003,12 @@ const Room = {
     const waitingForVideo = S.live && !wbOn && !mine && (!stream || video.readyState < 2) && !LiveRelay.isViewerActive();
     if (waitingForVideo) {
       if (!LiveRelay.fallbackTimer && !LiveRelay.wanted) {
-        // After 3.2s without decoded WebRTC frames, automatically engage global Firebase relay fallback
+        // After 2.5s without decoded WebRTC frames, automatically engage DataChannel/RTDB frame relay fallback
         LiveRelay.fallbackTimer = setTimeout(() => {
           LiveRelay.fallbackTimer = null;
           if (!Net.active || !S.live || isWbOn() || iPresent()) return;
           if (video.readyState < 2 || !video.videoWidth) LiveRelay.request('auto');
-        }, 3200);
+        }, 2500);
       }
       if (!this.videoWaitTimer && $('#videoWait').hidden) {
         this.videoWaitTimer = setTimeout(() => {
@@ -6883,10 +7016,10 @@ const Room = {
           if (!Net.active || !S.live || isWbOn() || iPresent() || LiveRelay.isViewerActive()) return;
           const curStream = Media.remote.get('screen:' + S.presenter) || null;
           if (!curStream || video.readyState < 2) {
-            $('#videoWaitText').textContent = curStream ? 'Connecting via global relay…' : 'Connecting to live screen…';
+            $('#videoWaitText').textContent = curStream ? 'Switching to live frame relay…' : 'Connecting to live screen…';
             $('#videoWait').hidden = false;
           }
-        }, 1600);
+        }, 1400);
       }
     } else {
       clearTimeout(this.videoWaitTimer);
@@ -7263,7 +7396,7 @@ const actions = {
     }
     if (Net.active) {
       if (!Net.isHost) send({ t:'ping' });
-      else if (Net.code) FirebaseHub.registerRoom(Net.code, Net.id, S.room);
+      else if (Net.code && FirebaseHub.online) FirebaseHub.registerRoom(Net.code, Net.id, S.room);
       const stream = !S.live ? null : iPresent() ? Share.stream : Media.remote.get('screen:' + S.presenter) || null;
       if (stream) {
         video.srcObject = null;
@@ -7573,15 +7706,25 @@ const SecretChat = {
     const myName = cleanName($('#nameInput').value);
     const peer = this.peer = makePeer(undefined, false);
     this.isHost = false; this.code = code; this.msgs = [];
+    let retried = false;
     peer.on('call', call => this.answerCall(call));
-    const timer = setTimeout(() => { if (!this.active) { this.wipe(false); homeError('This one-time chat link has expired or does not exist.'); } }, 20000);
-    peer.on('open', () => {
-      const conn = this.conn = peer.connect(SECRET_PREFIX + code, { reliable: true });
+    const timer = setTimeout(() => { if (!this.active) { this.wipe(false); homeError('This one-time chat link has expired or does not exist.'); } }, 22000);
+    const connectNow = () => {
+      if (this.active || !peer || peer.destroyed || !peer.open) return;
+      try { this.conn?.close(); } catch {}
+      const conn = this.conn = peer.connect(SECRET_PREFIX + code, { reliable: true, serialization: 'json' });
       conn.on('open', () => conn.send({ t:'s-hello', name: myName }));
       this.bindConn(conn, myName, timer);
-    });
+    };
+    const retryTimer = setTimeout(() => { if (!this.active && !this.conn?.open) connectNow(); }, 6000);
+    peer.on('open', connectNow);
     peer.on('error', err => {
-      clearTimeout(timer);
+      if (err.type === 'peer-unavailable' && !this.active && !retried) {
+        retried = true;
+        setTimeout(connectNow, 1600);
+        return;
+      }
+      clearTimeout(timer); clearTimeout(retryTimer);
       if (!this.active) { this.wipe(false); homeError(err.type === 'peer-unavailable' ? 'This one-time chat has already been wiped or ended.' : connectionError(err)); }
     });
   },
@@ -7628,6 +7771,12 @@ const SecretChat = {
     call.on('stream', remoteStream => {
       const a = $('#secretRemoteAudio');
       if (a) { a.srcObject = remoteStream; a.play().catch(() => {}); }
+    });
+    call.peerConnection?.addEventListener('iceconnectionstatechange', () => {
+      const st = call.peerConnection?.iceConnectionState;
+      if (st === 'failed' || st === 'disconnected') {
+        try { call.peerConnection.restartIce?.(); } catch {}
+      }
     });
     call.on('close', () => this.endCall(false));
     call.on('error', () => this.endCall(false));
@@ -8190,14 +8339,15 @@ const FeedbackHub = {
   },
   lastSubmitAt: 0,
   async save(type, payload) {
-    if (!FirebaseHub.init()) return false;
+    const alive = await FirebaseHub.probe();
+    if (!alive || !FirebaseHub.init()) return 'offline';
     try {
       await FirebaseHub.db.ref('orbitFeedback').push({
         type, ...payload,
         diag: {
           online: !!navigator.onLine,
           peerOpen: !!(Net.peer && !Net.peer.destroyed && Net.peer.open),
-          firebaseReady: !!FirebaseHub.ready,
+          firebaseOnline: !!FirebaseHub.online,
           relayActive: !!(typeof LiveRelay !== 'undefined' && (LiveRelay.isViewerActive() || LiveRelay.sending)),
           screen: `${innerWidth}x${innerHeight}`,
           inRoom: !!Net.active
@@ -8206,8 +8356,8 @@ const FeedbackHub = {
         at: Date.now()
       });
       this.lastSubmitAt = Date.now();
-      return true;
-    } catch { return false; }
+      return 'ok';
+    } catch { FirebaseHub.markOffline(); return 'offline'; }
   },
   async submitBug() {
     const title = $('#fbBugTitleIn').value.trim();
@@ -8226,7 +8376,7 @@ const FeedbackHub = {
     const screenshot = await this.compressPreview(this.file);
     const saved = await this.save('bug', { title, description: desc, email, screenshot });
     btn.disabled = false; btn.textContent = 'Send report';
-    if (!saved) { $('#fbBugErr').textContent = 'Could not send report right now. Check your connection and try again.'; return; }
+    if (saved !== 'ok') { $('#fbBugErr').textContent = saved === 'offline' ? 'Feedback database is offline (Firebase RTDB URL returned 404). Update FIREBASE_CONFIG in index.html.' : 'Could not send report right now. Check your connection and try again.'; return; }
     this.reset('bug');
     $('#fbBugDialog').close();
     this.showSuccess('bug', !!email);
@@ -8246,7 +8396,7 @@ const FeedbackHub = {
     const saved = await this.save('feedback', { rating: this.rating, comment, email });
     const stars = this.rating;
     btn.disabled = false; btn.textContent = 'Send feedback';
-    if (!saved) { $('#fbRateErr').textContent = 'Could not send feedback right now. Check your connection and try again.'; return; }
+    if (saved !== 'ok') { $('#fbRateErr').textContent = saved === 'offline' ? 'Feedback database is offline (Firebase RTDB URL returned 404). Update FIREBASE_CONFIG in index.html.' : 'Could not send feedback right now. Check your connection and try again.'; return; }
     this.reset('rate');
     $('#fbRateDialog').close();
     this.showSuccess('rate', !!email, stars);
